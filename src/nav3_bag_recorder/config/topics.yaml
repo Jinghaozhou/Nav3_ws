@@ -32,6 +32,19 @@ groups:
     - /go2_cmd_vel_bridge/commanded_velocity
   diagnostic:
     - /fast_lio/local_cloud
+    - /scan_planner/debug/input_cloud
+    - /scan_planner/debug/collision_map
+    - /scan_planner/debug/worker_collision_map
+    - /scan_planner/debug/collision_blocks
+    - /scan_planner/debug/worker_collision_blocks
+    - /scan_planner/debug/robot_envelope
+    - /scan_planner/debug/initial_path
+    - /scan_planner/debug/optimized_path
+    - /scan_planner/debug/initial_spline
+    - /scan_planner/debug/optimized_spline
+    - /scan_planner/debug/collisions
+    - /scan_planner/debug/map_bounds
+    - /scan_planner/debug/status
     - /localization/selected_cloud
     - /localization/input_snapshot
     - /localization/keyframe_candidates

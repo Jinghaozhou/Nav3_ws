@@ -1,5 +1,9 @@
 # Nav3 导航可视化
 
+原有导航 RViz 保持原样。新增六阶段诊断使用独立的 `scan_debug_rviz` 窗口检验，操作者验收合格后再讨论合并；目前不合并配置。独立入口和图例见[SCAN 调试说明](../../modules/Nav3_Local_Planner_ws/src/scan_planner/docs/debug_visualization.md)。
+
+当前阶段固定保留“导航 RViz + SCAN RViz”两个窗口；先验证 FAST-LIO 时间戳等其他环节，之后再由操作者确认是否整合。打开任一窗口都不发送导航任务或启动底盘。
+
 `nav3_visualization` 在 RViz2 中同时显示降采样全局地图、局部地图窗口、实际交给 SCAN 的全局路径和 SCAN 局部轨迹。它只负责显示，不向导航管理器发送目标，也不修改定位或规划使用的完整地图。
 
 ## 准备可视化地图

@@ -4,13 +4,15 @@
 
 ## 录哪些话题
 
+SCAN 诊断仅在规划器开启 `scan_debug_visualization:=true` 后发布，包含真实碰撞地图、包络、初始/优化样条和碰撞点。仅 `diagnostic` 档位增加这些话题，阶段解释见[SCAN 调试说明](../../modules/Nav3_Local_Planner_ws/src/scan_planner/docs/debug_visualization.md)。
+
 话题清单在 [`config/topics.yaml`](config/topics.yaml)，分为三个档位：
 
 | 档位 | 录制内容 | 用途 |
 | --- | --- | --- |
 | `sensor` | `/lidar_points`、`/imu`、`/tf`、`/tf_static`、FAST-LIO 里程计、重力、局部地图、健康状态和窗口状态，另含 `/clock`。 | 保留原始输入与传感器链路，支持之后重算里程计和定位。 |
 | `integration`（默认） | `sensor` 的全部话题，加定位结果与许可、PCT 路径、任务管理路径与状态、Action 反馈与状态、SCAN 状态/轨迹及 `/cmd_vel`、Go2 桥接处理后的速度。 | 排查整条导航链路在何处失效。 |
-| `diagnostic` | `integration` 的全部话题，加当前帧点云、定位选用点云、定位尝试输入、可选关键帧候选及其状态。 | 深入分析首次定位或关键帧问题；数据量更大。 |
+| `diagnostic` | `integration` 的全部话题，加当前帧点云、定位选用点云、定位尝试输入、可选关键帧候选及其状态，以及 SCAN 六阶段诊断。 | 深入分析定位及局部规划阶段；数据量更大。 |
 
 原始 MID360 点云必须录 `/lidar_points` 的 `livox_ros_driver2/msg/CustomMsg`，不能只录 FAST-LIO 产生的普通 `PointCloud2`。`/fast_lio/local_map` 和 `/fast_lio/local_map_global` 都保留，因为定位分别使用当前窗口和长窗口。`/tf_static` 用于还原雷达安装外参；`/tf` 用于还原 `map → odom → base_link`。默认不录 `/Laser_map` 和 `/pct/tomogram_layers` 这类可重新生成的大型全局数据。
 

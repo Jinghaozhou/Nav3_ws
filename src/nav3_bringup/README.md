@@ -1,5 +1,7 @@
 # Nav3 统一启动
 
+排查局部规划时可加 `scan_debug_visualization:=true` 发布诊断，再单独打开 SCAN 调试 RViz。原有导航 RViz 保持原样；新增视图需经操作者检验合格后才考虑合并。独立入口见[SCAN 分阶段调试说明](../../modules/Nav3_Local_Planner_ws/src/scan_planner/docs/debug_visualization.md)。
+
 `nav3_bringup` 统一启动传感器、定位、PCT、SCAN 和独立的导航任务管理器，也可以启动 `go2control` 底盘速度桥接。它不处理导航目标，也不接管各模块的算法参数。SCAN 发布 `/cmd_vel`，启用底盘后由桥接订阅该话题。
 
 后续 space_10 导航联调的固定目标为 `map` 坐标 `(-4.0, 30.0, 5.542)`；请求文件与手动发送方法见[导航任务管理器说明](../nav3_navigation_manager/README.md#space_10-固定测试目标)。联合启动不会自动发送该目标。
@@ -108,6 +110,9 @@ ros2 launch nav3_bringup nav3.launch.py initialization_source:=seeds initial_reg
 | `scan_unknown_space_policy` | `free_inside_bounds` | SCAN 在局部地图边界内把未观测空间视为自由；`occupied` 将其视为占据。 |
 | `scan_check_local_collision` | `true` | SCAN 局部点云碰撞检查；`false` 仅用于已确认通畅的实机联调。 |
 | `scan_map_timeout` | `1.5` | SCAN 局部地图输入超时秒数。 |
+| `scan_debug_visualization` | `false` | 发布 SCAN 六阶段诊断，不改变规划与控制参数。 |
+| `scan_debug_publish_rate` | `5.0` | 诊断采集/发布上限 Hz，最大 10。 |
+| `scan_debug_max_voxels` | `200000` | 单次地图显示元素上限；压缩方块和辅助点云分别计数。 |
 | `scan_override_config` | 空 | SCAN 规划器和控制器的附加参数文件。 |
 | `scan_gravity_aligned` | `false` | 从 FAST-LIO 重力向量固定 `odom → nav_odom`，SCAN 改在 `nav_odom` 中规划。 |
 | `scan_collision_window_sec` | `0.0` | 大于零时另建近期碰撞窗口，5 Hz 发布 `/fast_lio/collision_map`，不改变定位长窗口。 |
