@@ -60,4 +60,49 @@ class GroundContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.track_floor(initial, np.array([0., 0., -.34]), np.zeros(3))
 
+    def test_supported_negative_borderline_return_is_recovered(self):
+        x, y = np.meshgrid(np.linspace(-.25, .25, 9), np.linspace(-.25, .25, 9))
+        floor = np.c_[x.ravel(), y.ravel(), np.full(x.size, -.446)]
+        cloud = np.r_[floor, [[0., 0., -.467]]]
+        before = cloud.copy()
+        self.assertTrue(module.obstacle_mask(cloud, np.array([0., 0., -.44]))[-1])
+        keep, recovered, diagnostics = module.classify_ground_boundary(cloud, np.array([0., 0., -.44]))
+        self.assertFalse(keep[-1])
+        self.assertTrue(recovered[-1])
+        self.assertEqual(diagnostics['boundary_recovered_below'], 1)
+        np.testing.assert_array_equal(cloud, before)
+
+    def test_low_raised_objects_and_coherent_depressions_are_preserved(self):
+        x, y = np.meshgrid(np.linspace(-.25, .25, 9), np.linspace(-.25, .25, 9))
+        floor = np.c_[x.ravel(), y.ravel(), np.full(x.size, -.446)]
+        # The 3/5 cm raised objects must remain even as isolated returns.
+        objects = np.array([[0., 0., -.41], [.02, 0., -.39], [0., 0., -.60]])
+        depression = np.array([[0., 0., -.467], [.02, 0., -.468], [0., .02, -.467]])
+        cloud = np.r_[floor, objects, depression]
+        keep, recovered, _ = module.classify_ground_boundary(cloud, np.array([0., 0., -.44]))
+        self.assertTrue(keep[-6:].all())
+        self.assertFalse(recovered[-6:].any())
+
+    def test_boundary_removal_needs_surrounding_floor_and_valid_shape(self):
+        x = np.linspace(-.25, .25, 40)
+        line = np.c_[x, np.zeros_like(x), np.full_like(x, -.446)]
+        edge = np.c_[x, np.full_like(x, .1), np.full_like(x, -.446)]
+        for support in (line, edge, line[:3]):
+            cloud = np.r_[support, [[0., 0., -.467]]]
+            keep, recovered, _ = module.classify_ground_boundary(cloud, np.array([0., 0., -.44]))
+            self.assertTrue(keep[-1])
+            self.assertFalse(recovered[-1])
+        for bad in (np.zeros((2, 2)), np.array([[0., 0., np.nan]])):
+            with self.assertRaises(ValueError):
+                module.classify_ground_boundary(bad, np.array([0., 0., -.44]))
+
+    def test_local_ground_refinement_preserves_raised_boundary_returns(self):
+        x, y = np.meshgrid(np.linspace(-.25, .25, 9), np.linspace(-.25, .25, 9))
+        floor = np.c_[x.ravel(), y.ravel(), -.42+.01*x.ravel()]
+        cloud = np.r_[floor, [[0., 0., -.41], [0., 0., -.39]]]
+        keep, recovered, _ = module.classify_ground_boundary(cloud, np.array([0., 0., -.44]))
+        self.assertFalse(keep[-2], 'continuous local floor model explains this boundary return')
+        self.assertTrue(recovered[-2])
+        self.assertTrue(keep[-1], '3 cm above the local floor is still an obstacle')
+
 if __name__ == '__main__': unittest.main()

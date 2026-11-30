@@ -1,5 +1,26 @@
 # 构建与运行脚本
 
+## 地面边界历史点云离线验证
+
+`validate_ground_boundary.py` 顺序读取已关闭录包中的碰撞窗口与 TF，分别执行保存的旧版和当前地面过滤回调。
+脚本使用隔离 ROS 域 97，在处理前把输出发布器替换为内存收集器；不启动驱动、SDK、导航或 RViz，不回放速度。
+旧版文件必须是修改前保存的完整 `collision_ground_filter.py`；输出目录必须不存在。
+
+```bash
+source scripts/source_go2_env.bash
+OPENBLAS_NUM_THREADS=1 python3 scripts/validate_ground_boundary.py \
+  --before-file /path/to/before_collision_ground_filter.py \
+  --bag data/bags/scan_legacy_live_20261130_181114 \
+  --bag data/bags/scan_legacy_approved_20261130_182115 \
+  --output "log/ground_boundary_replay_$(date +%Y%m%d_%H%M%S)"
+```
+
+输出逐帧数量、启动前/运动/停车后分类、处理耗时和对照快照；验证地面模型一致、源时间戳保留、
+缺少支撑时两版都不发布新快照。回放通过仅证明历史输入上的行为，不代表新实机环境已验收。
+运行回归测试：`colcon test --merge-install --packages-select nav3_bringup`。
+新的地面边界诊断话题为 `/fast_lio/ground_boundary_recovered`，默认 diagnostic 录包已收录；
+若使用自定义 topics 文件，也应加入该话题。两份 RViz 配置保持分开，不自动合并。
+
 ## JH 主机 Go2 TF 实机测试
 
 新 TF 下已完成一次前方 1 米闭环（实验 29）。以下参数只对应本轮安装状态和近似平地，

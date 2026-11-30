@@ -275,7 +275,8 @@ def _launch(context):
         localization_actions.append(Node(package="nav3_bringup", executable="collision_ground_filter.py",
             parameters=[{"use_sim_time": common_time == "true",
                          "floor_reference_frame": "imu_link" if value("robot_model") == "go2" else "base_link",
-                         "floor_fit_radius": ground_fit_radius}],
+                         "floor_fit_radius": ground_fit_radius,
+                         "boundary_refinement_enabled": value("scan_ground_boundary_refinement") == "true"}],
             output="screen"))
     scan = include("scan_planner", "scan_planner.launch.py", {
         "use_sim_time": common_time,
@@ -418,6 +419,7 @@ def generate_launch_description():
         DeclareLaunchArgument("scan_path_z_offset", default_value="0.0"),
         DeclareLaunchArgument("pct_path_z_offset", default_value="0.0"),
         DeclareLaunchArgument("scan_ground_filter", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("scan_ground_boundary_refinement", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("scan_ground_fit_radius", default_value="4.0"),
         DeclareLaunchArgument("scan_debug_visualization", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("scan_debug_publish_rate", default_value="5.0"),

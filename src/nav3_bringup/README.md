@@ -118,7 +118,8 @@ ros2 launch nav3_bringup nav3.launch.py initialization_source:=seeds initial_reg
 | `scan_collision_window_sec` | `0.0` | 大于零时另建近期碰撞窗口，5 Hz 发布 `/fast_lio/collision_map`，不改变定位长窗口。 |
 | `scan_path_z_offset` | `0.0` | SCAN 对参考路径显式施加的高度校准量，默认不加偏移。 |
 | `pct_path_z_offset` | `0.0` | 在 PCT 输出端将原生地面上方 0.5 m 的路径参考平移到机器人参考点；不改变地图或楼层选择，不与 SCAN 偏移重复叠加。 |
-| `scan_ground_filter` | `false` | 本次平地场景使用的地面分离；要求重力帧和近期碰撞窗口。支撑平面经三帧确认后局部跟踪，仅移除其附近 2.5 cm 点，其他点全部保留。 |
+| `scan_ground_filter` | `false` | 本次平地场景的地面分离；要求重力帧和近期碰撞窗口。支撑平面经三帧确认后局部跟踪，基础剔除带为 ±2.5 cm。 |
+| `scan_ground_boundary_refinement` | `false` | 临时停用新增的局部地面边界判别作对照；仅为 `true` 时才对基础带外近地点做局部支撑判别。启动后只读，改变模式须重新启动。 |
 | `scan_ground_fit_radius` | `4.0` | 地面拟合候选邻域半径（米）；本轮 Go2 TF 实机测试显式使用 `3.0`。不限制障碍输出范围。 |
 | `chassis_sdk_root` | 主工作空间 `modules/Nav3_Chassis_ws` | 含 `vendor/` 的 SDK 工作空间根目录。 |
 | `chassis_config` | 底盘子模块 `config/go2control.yaml` | 速度限幅、超时等桥接参数。 |
@@ -131,6 +132,18 @@ ros2 launch nav3_bringup nav3.launch.py initialization_source:=seeds initial_reg
 地面拟合的 0.44 m 高度先验沿用原 MID360 IMU 参考点：Go2 模式自动给滤波器设置
 `floor_reference_frame=imu_link`，旧模式使用 `base_link`。SCAN 的碰撞参考点仍为 Go2 `base_link`。
 局部平面更新有突变门限并平滑处理；新拟合质量不足时，仅在旧平面仍有足够实时支撑的条件下保留旧模型。
+本轮对照使用 `scan_ground_filter:=true scan_ground_boundary_refinement:=false`：保留原始地面过滤，
+直接按 ±2.5 cm 基础带输出障碍，不调用新增局部判别。恢复该功能可在下一次准备时显式设为 `true`。
+状态中的 `boundary_refinement_enabled` 和 `boundary_evaluated` 标明实际模式；关闭时恢复点话题发布空云，
+`boundary_retained` 仍统计基础带外近地点，不能将“未恢复点”误解为“没有边界点”。
+启用时，边界判别仅检查距全局地面不足 5 cm 的带外点，这个范围是候选搜索带，不是扩大的剔除带。
+候选附近 30 cm 内须有至少 8 个基础地面点，分布在四个方向，并通过二维覆盖、局部坡度和拟合残差检查。
+高于全局地面的候选还须距局部支撑面不超过 1.25 cm；低于地面的候选须距局部面不超过 2.5 cm，
+且 12 cm 内不得形成至少 3 点的低洼簇。缺乏支撑、地面边缘、成片凹陷和不符合条件的点继续作为障碍保留。
+这些条件针对近似平地的稀疏近地残留，不能保证识别所有小坑或低于传感器分辨能力的障碍。
+新增 `/fast_lio/ground_boundary_recovered` 显示本帧额外判为地面的点，保留原采集时间戳；空帧也发布以清除旧显示。
+`ground_filter_status` 附带版本、采集时间与边界候选/剔除/保留计数，便于独立 SCAN RViz 后续检验。
+两份 RViz 配置保持分别维护，本修改不隐藏蓝/紫碰撞图层，也不缩小机器人包络或关闭碰撞检查。
 手动验证：`python3 -m unittest discover -s src/nav3_bringup/test -v`。
 
 启动包将定位局部地图设为 `/fast_lio/local_map`；BBS 模式使用传感器实验入口中的连续定位配置，固定候选模式沿用定位模块配置。PCT 使用相同 PCD；SCAN 的路径输入固定为 `/nav3/managed_path`，定位许可输入为 `/localization/navigation_allowed`，速度输出为 `/cmd_vel`；底盘桥接启用时订阅 `/cmd_vel`。传感器自身的旧关键帧候选发布器保持关闭，BBS 检索器由定位实验入口单独启动。PCT 的 `/pct/publish_cost_map` 成功后才启动导航任务管理器和已启用的底盘桥接；预热失败则结束联合启动。管理器仍需等待首次定位许可、有效 TF 和 SCAN 状态，才会在 `/nav3/navigation_state` 报告 `READY` 并接受 `/nav3/navigate_to_pose` 目标。

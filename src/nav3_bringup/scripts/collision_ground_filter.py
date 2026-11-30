@@ -2,6 +2,7 @@
 """Separate a validated, locally tracked flat support plane from obstacles."""
 import json
 import math
+from copy import deepcopy
 
 import numpy as np
 import rclpy
@@ -9,6 +10,7 @@ from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
+from rcl_interfaces.msg import ParameterDescriptor
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 from std_msgs.msg import String
@@ -58,6 +60,79 @@ def obstacle_mask(points, plane, tolerance=.025):
     return np.abs(points[:, 2]-(points[:, :2]@plane[:2]+plane[2])) > tolerance
 
 
+def classify_ground_boundary(points, plane, tolerance=.025):
+    """Refine borderline points only inside a locally supported floor patch.
+
+    Keep the original floor band. A wider *search* band is not a wider removal
+    band: positive returns must lie on a locally fitted surface; negative
+    returns also need surrounding floor and must not form a depression patch.
+    Unsupported points remain obstacles, including floor edges and drop-offs.
+    """
+    points = np.asarray(points, dtype=float)
+    plane = np.asarray(plane, dtype=float)
+    if (points.ndim != 2 or points.shape[1] != 3 or plane.shape != (3,)
+            or not np.isfinite(points).all() or not np.isfinite(plane).all()
+            or not math.isfinite(tolerance) or not 0 < tolerance <= .025):
+        raise ValueError('Invalid ground-boundary input')
+    residual = points[:, 2]-(points[:, :2]@plane[:2]+plane[2])
+    keep = np.abs(residual) > tolerance
+    recovered = np.zeros(len(points), dtype=bool)
+    # This is bounded to near-ground data, never a general cloud outlier filter.
+    candidates = np.flatnonzero(keep & (np.abs(residual) < .05))
+    seeds = np.flatnonzero(~keep)
+    radius = .30
+    buckets = {}
+    for index in seeds:
+        key = tuple(np.floor(points[index, :2]/radius).astype(int))
+        buckets.setdefault(key, []).append(index)
+    # Coherent shallow depressions are retained even beside supported ground.
+    below = np.flatnonzero(residual < -tolerance)
+    negative_buckets = {}
+    for index in below:
+        key = tuple(np.floor(points[index, :2]/radius).astype(int))
+        negative_buckets.setdefault(key, []).append(index)
+
+    def nearby(index, table, distance):
+        cell = np.floor(points[index, :2]/radius).astype(int)
+        indices = [i for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                   for i in table.get((cell[0]+dx, cell[1]+dy), ())]
+        indices = np.asarray(indices, dtype=int)
+        return indices[np.linalg.norm(points[indices, :2]-points[index, :2], axis=1) <= distance]
+
+    for index in candidates:
+        neighbors = nearby(index, buckets, radius)
+        if len(neighbors) < 8:
+            continue
+        xy = points[neighbors, :2]-points[index, :2]
+        # An edge/line or one-sided ground must not authorize removal.
+        quadrants = (xy[:, 0] >= 0).astype(int)*2+(xy[:, 1] >= 0)
+        if len(np.unique(quadrants)) < 4 or np.linalg.eigvalsh(xy.T@xy/len(xy))[0] < .001:
+            continue
+        design = np.c_[xy, np.ones(len(xy))]
+        local = np.linalg.lstsq(design, points[neighbors, 2], rcond=None)[0]
+        errors = points[neighbors, 2]-design@local
+        if np.linalg.norm(local[:2]) > math.tan(math.radians(5)) or np.sqrt(np.mean(errors**2)) > .008:
+            continue
+        local_height = points[index, 2]-local[2]
+        if residual[index] > 0:
+            # A raised return is not noise merely because it is isolated.
+            on_floor = abs(local_height) <= .0125
+        else:
+            # Retain a coherent depression, and never extrapolate over a hole.
+            peers = nearby(index, negative_buckets, .12)
+            on_floor = len(peers) < 3 and -tolerance <= local_height <= .0125
+        if on_floor:
+            keep[index] = False
+            recovered[index] = True
+    return keep, recovered, {
+        'boundary_candidates': int(len(candidates)),
+        'boundary_recovered': int(recovered.sum()),
+        'boundary_recovered_above': int((recovered & (residual > 0)).sum()),
+        'boundary_recovered_below': int((recovered & (residual < 0)).sum()),
+        'boundary_retained': int((keep & (np.abs(residual) < .05)).sum()),
+    }
+
+
 def track_floor(previous, candidate, robot):
     # Compare predictions locally, not the intercept at an increasingly distant
     # odometry origin. Abrupt changes fail closed; accepted changes are smoothed.
@@ -79,18 +154,23 @@ def transform_xyz(points, transform):
 
 
 class GroundFilter(Node):
-    def __init__(self):
-        super().__init__('collision_ground_filter')
+    def __init__(self, **kwargs):
+        super().__init__('collision_ground_filter', **kwargs)
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
         self.floor_reference_frame = self.declare_parameter('floor_reference_frame', 'base_link').value
         self.declare_parameter('floor_fit_radius', 4.0)
+        self.boundary_refinement_enabled = self.declare_parameter(
+            'boundary_refinement_enabled', False,
+            ParameterDescriptor(read_only=True)).value
         self.plane = None
         self.confirmations = []
         self.last_warning = 0
         self.frames = 0
         self.qos = QoSProfile(depth=2, reliability=ReliabilityPolicy.RELIABLE)
         self.publisher = self.create_publisher(PointCloud2, '/fast_lio/collision_obstacles', self.qos)
+        self.recovered_publisher = self.create_publisher(
+            PointCloud2, '/fast_lio/ground_boundary_recovered', self.qos)
         self.status = self.create_publisher(String, '/fast_lio/ground_filter_status', 10)
         self.subscription = self.create_subscription(PointCloud2, '/fast_lio/collision_map', self.on_cloud, self.qos)
 
@@ -129,15 +209,35 @@ class GroundFilter(Node):
             residual = points[:, 2]-(points[:, :2]@self.plane[:2]+self.plane[2])
             if np.count_nonzero(np.abs(residual) < .025) < 120:
                 raise ValueError('Fixed floor plane no longer has sufficient live support')
-            keep = obstacle_mask(points, self.plane)
-            header = message.header
+            if self.boundary_refinement_enabled:
+                keep, recovered, diagnostics = classify_ground_boundary(points, self.plane)
+            else:
+                # Ablation: exactly the original support-plane band, with no
+                # local neighborhood classification or extra point removal.
+                keep = obstacle_mask(points, self.plane)
+                recovered = np.zeros(len(points), dtype=bool)
+                count = int((keep & (np.abs(residual) < .05)).sum())
+                diagnostics = {
+                    'boundary_candidates': count, 'boundary_recovered': 0,
+                    'boundary_recovered_above': 0, 'boundary_recovered_below': 0,
+                    'boundary_retained': count,
+                }
+            header = deepcopy(message.header)
             header.frame_id = 'nav_odom'
             output = point_cloud2.create_cloud_xyz32(header, points[keep].astype(np.float32))
             self.publisher.publish(output)
+            # Preserve the acquisition stamp and publish empty clouds to clear
+            # previous diagnostics. These points never authorize robot motion.
+            self.recovered_publisher.publish(point_cloud2.create_cloud_xyz32(
+                header, points[recovered].astype(np.float32)))
             self.frames += 1
             if self.frames % 5 == 0:
                 self.status.publish(String(data=json.dumps({'plane': self.plane.tolist(),
-                    'input': len(points), 'ground': int((~keep).sum()), 'obstacles': int(keep.sum())})))
+                    'input': len(points), 'ground': int((~keep).sum()), 'obstacles': int(keep.sum()),
+                    'filter_version': 2, 'cloud_stamp_ns': stamp.nanoseconds,
+                    'boundary_refinement_enabled': self.boundary_refinement_enabled,
+                    'boundary_evaluated': self.boundary_refinement_enabled,
+                    'ground_band_m': .025, **diagnostics})))
         except Exception as error:
             now = self.get_clock().now().nanoseconds
             if now-self.last_warning > 2_000_000_000:

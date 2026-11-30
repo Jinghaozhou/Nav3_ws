@@ -32,6 +32,7 @@ groups:
     - /go2_cmd_vel_bridge/commanded_velocity
   diagnostic:
     - /fast_lio/local_cloud
+    - /fast_lio/ground_boundary_recovered
     - /scan_planner/debug/input_cloud
     - /scan_planner/debug/collision_map
     - /scan_planner/debug/worker_collision_map
