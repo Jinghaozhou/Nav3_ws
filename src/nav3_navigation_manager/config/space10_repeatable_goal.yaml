@@ -1,0 +1,23 @@
+# 固定重复测试目标：约 2.8 米；不随每次起点重新生成。
+# 机器人须放在 start_region 内；每次实时预检并经操作者确认才发令。
+target:
+  header:
+    frame_id: map
+  pose:
+    position:
+      x: -2.775159739855212
+      y: 35.36281214715257
+      z: 5.799672531258299
+    orientation:
+      w: 1.0
+test_conditions:
+  start_region:
+    frame_id: map
+    center:
+    - -0.45
+    - 36.93
+    - 5.8
+    xy_radius_m: 0.5
+    z_tolerance_m: 0.2
+  min_route_length_m: 2.0
+  max_route_length_m: 4.0

@@ -1,0 +1,13 @@
+# 开阔短距离对照目标；不自动发令，执行前须实时预检和操作者确认。
+# 原长目标仍保存在 space10_fixed_goal.yaml，用于后续回归。
+# 本轮客户端须同时使用 --max-route-length 1.5，防止从变化的起点执行长路线。
+target:
+  header:
+    frame_id: map
+  pose:
+    position:
+      x: -1.675159689163527
+      y: 35.66281237585743
+      z: 5.808375984673432
+    orientation:
+      w: 1.0

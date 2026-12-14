@@ -14,6 +14,7 @@ from rclpy.time import Time
 from nav3_navigation_manager.action import NavigateToPose
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
+from motion_confirmation import confirm_motion, validate_confirmed_pose
 
 
 def main():
@@ -21,6 +22,7 @@ def main():
     parser.add_argument('--distance', type=float, default=1., help='Forward metres, 0 < distance <= 1')
     parser.add_argument('--target', type=float, nargs=3, metavar=('X', 'Y', 'Z'), help='Resume a map goal within 1 metre')
     parser.add_argument('--timeout', type=float, default=45.)
+    parser.add_argument('--check-only', action='store_true', help='Show the target without sending an action goal')
     args = parser.parse_args()
     if not 0 < args.distance <= 1 or not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('Require 0 < distance <= 1 and a finite positive timeout')
@@ -70,8 +72,22 @@ def main():
         goal.target.pose.position.x, goal.target.pose.position.y, goal.target.pose.position.z = target
         goal.target.pose.orientation.z, goal.target.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
         print(json.dumps({'start': start, 'target': target}), flush=True)
+        if args.check_only:
+            return 0
         if not client.wait_for_server(timeout_sec=5):
             raise RuntimeError('Navigation action is unavailable')
+        confirm_motion(lambda timeout: rclpy.spin_once(node, timeout_sec=timeout), lambda: stopped[0])
+        current_tf = buffer.lookup_transform('map', 'base_link', Time())
+        current_age = (node.get_clock().now().nanoseconds -
+                       current_tf.header.stamp.sec*10**9-current_tf.header.stamp.nanosec)/1e9
+        if not -.1 <= current_age <= .5:
+            raise RuntimeError('确认后机器人 TF 已过期，未发送导航目标。')
+        cp, cq = current_tf.transform.translation, current_tf.transform.rotation
+        current_yaw = math.atan2(2*(cq.w*cq.z+cq.x*cq.y), 1-2*(cq.y*cq.y+cq.z*cq.z))
+        validate_confirmed_pose(start, yaw, [cp.x, cp.y, cp.z], current_yaw, state[0] == 'READY')
+        if stopped[0]:
+            raise RuntimeError('操作者已中断，未发送导航目标。')
+        goal.target.header.stamp = node.get_clock().now().to_msg()
         accepted = client.send_goal_async(goal)
         if not pump_until(accepted.done, 5):
             raise RuntimeError('No goal acceptance response')

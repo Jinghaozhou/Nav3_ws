@@ -1,0 +1,145 @@
+goal_name: 固定目标点2
+validation_date: '2026-11-30'
+frame_id: map
+reference_anchor:
+- -5.559654
+- 22.944775
+- 5.492446
+reference_region_id_from_screenshot: 12
+selected_goal:
+- -5.575159820946601
+- 22.9628120790441
+- 5.7799393288459875
+anchor_xy_distance_m: 0.02378583269448838
+map: building_split_space.pcd
+map_signature: 48e82b91b132083a1b31
+cache_sha256: 2f81c4b3715d5720b3698d22c7a89d98085a888958e40a37fd9abf5fa66b5407
+robot_reference: Go2 base_link
+pct_path_z_offset: -0.333
+validation_type: Offline native production PCT planning, endpoint requery, and same-floor
+  static cost sampling; no live sensors or motion
+start_source: configured historical repeatable start center; not live
+planning_start:
+- -0.45
+- 36.93
+- 5.8
+path_length_m: 15.414079339598288
+path_poses: 118
+endpoint_requery_error_m: 0.0
+path_z_range_m:
+- 5.7774602644158835
+- 5.799551195872329
+endpoint_cost: 8.8515625
+endpoint_cost_barrier_distance_m: 0.7071067811865476
+cost_barrier_distance_definition: Distance to nearest PCT cost>=50 or invalid-ground
+  grid cell, not physical obstacle clearance
+baseline_route_check:
+  start_label: configured_start
+  start:
+  - -0.45
+  - 36.93
+  - 5.8
+  success: true
+  route_length_m: 15.414079339598288
+  endpoint_error_m: 0.0
+  sample_step_m: 0.02
+  samples: 955
+  barrier_samples: 0
+  nonfinite_ground_samples: 0
+  cost_max: 20.0
+  cost_p95: 14.9296875
+  min_cost_barrier_distance_m: 0.316227766016838
+  ground_z_range_m:
+  - 5.5
+  - 5.55859375
+additional_start_queries:
+- start_label: start_x_plus_025
+  start:
+  - -0.2
+  - 36.93
+  - 5.8
+  success: false
+  reason: PCT returned no feasible path; not accepted for execution
+- start_label: start_x_minus_025
+  start:
+  - -0.7
+  - 36.93
+  - 5.8
+  success: true
+  route_length_m: 15.218181272803573
+  endpoint_error_m: 0.00012744817468525745
+  sample_step_m: 0.02
+  samples: 946
+  barrier_samples: 0
+  nonfinite_ground_samples: 0
+  cost_max: 19.015625
+  cost_p95: 14.5625
+  min_cost_barrier_distance_m: 0.316227766016838
+  ground_z_range_m:
+  - 5.5
+  - 5.58203125
+- start_label: start_y_plus_025
+  start:
+  - -0.45
+  - 37.18
+  - 5.8
+  success: true
+  route_length_m: 15.473695831287955
+  endpoint_error_m: 0.012219418714400326
+  sample_step_m: 0.02
+  samples: 966
+  barrier_samples: 0
+  nonfinite_ground_samples: 0
+  cost_max: 20.0
+  cost_p95: 16.140625
+  min_cost_barrier_distance_m: 0.316227766016838
+  ground_z_range_m:
+  - 5.5
+  - 5.5546875
+- start_label: start_y_minus_025
+  start:
+  - -0.45
+  - 36.68
+  - 5.8
+  success: true
+  route_length_m: 15.143213189488483
+  endpoint_error_m: 0.007717528383155711
+  sample_step_m: 0.02
+  samples: 941
+  barrier_samples: 0
+  nonfinite_ground_samples: 0
+  cost_max: 28.765625
+  cost_p95: 14.9296875
+  min_cost_barrier_distance_m: 0.223606797749979
+  ground_z_range_m:
+  - 5.50390625
+  - 5.5625
+- start_label: fixed_goal_1
+  start:
+  - -2.775159739855212
+  - 35.36281214715257
+  - 5.799672531258299
+  success: true
+  route_length_m: 13.126725420163032
+  endpoint_error_m: 0.01162409976287677
+  sample_step_m: 0.02
+  samples: 830
+  barrier_samples: 0
+  nonfinite_ground_samples: 0
+  cost_max: 20.0
+  cost_p95: 16.140625
+  min_cost_barrier_distance_m: 0.30000000000000004
+  ground_z_range_m:
+  - 5.5
+  - 5.56640625
+evidence_directory: log/fixed_goal2_selection_20261130_225137
+requires_live_preflight: true
+requires_operator_confirmation: true
+physical_arrival_verified: false
+default_goal_changed: false
+suggested_max_route_length_m: 18.0
+limitations:
+- Static map reachability does not validate current obstacles, localization permission,
+  or SCAN full-body collision clearance.
+- A +0.25 m X start perturbation produced no feasible PCT path; nearby start positions
+  are not all certified reachable.
