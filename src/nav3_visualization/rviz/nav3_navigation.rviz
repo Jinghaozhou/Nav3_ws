@@ -68,6 +68,20 @@ Visualization Manager:
         Value: /scan_planner/local_path
       Value: true
     - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Actual Robot Path (实际行走轨迹)
+      Color: 80; 255; 80
+      Buffer Length: 1
+      Line Style: Billboards
+      Line Width: 0.06
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /localization/map_path
+      Value: true
+    - Class: rviz_default_plugins/Path
       Enabled: false
       Name: PCT Raw Global Path
       Color: 140; 140; 140

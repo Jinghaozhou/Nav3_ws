@@ -18,6 +18,7 @@ groups:
   navigation:
     - /localization/status
     - /localization/navigation_allowed
+    - /localization/map_path
     - /pct/global_path
     - /nav3/managed_path
     - /nav3/navigation_state
