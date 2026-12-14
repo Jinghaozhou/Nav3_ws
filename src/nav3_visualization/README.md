@@ -6,6 +6,8 @@
 
 `nav3_visualization` 在 RViz2 中同时显示降采样全局地图、局部地图窗口、实际交给 SCAN 的全局路径、SCAN 局部轨迹和机器人已走过的定位轨迹。它只负责显示，不向导航管理器发送目标，也不修改定位或规划使用的完整地图。
 
+导航 RViz 的 `Route Goals (全局目标点)` 默认开启，订阅 `/nav3/viz/route_goals`。黄色球体依次标出 R11、R12、R6、R7、R8，红色球体标出终点 R10。文字为区域编号。固定标记来自 `nav3_navigation_manager/config/entry_route.yaml` 的 `target`，在可视化节点启动时读取，未执行任务时也显示。白环跟随 `/nav3/managed_path` 的末端，路径清空时消失。可在 Displays 中单独关闭目标点图层。
+
 ## 准备可视化地图
 
 从主工作空间执行一次离线采样：

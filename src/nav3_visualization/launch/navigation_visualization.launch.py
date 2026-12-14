@@ -20,6 +20,7 @@ def generate_launch_description():
         Node(package="nav3_visualization", executable="map_publisher.py",
              name="nav3_visual_map_publisher", output="screen",
              parameters=[{"map_pcd": LaunchConfiguration("map_pcd")}]),
+        Node(package="nav3_visualization", executable="route_markers.py", output="screen"),
         Node(package="localization_path_recorder", executable="localization_path_recorder_node",
              namespace="localization", name="path_recorder", output="screen",
              parameters=[{"map_frame": "map", "tracked_frame": "base_link",
