@@ -30,4 +30,8 @@ target_link_libraries(navigation_manager "${cpp_typesupport_target}")
 
 install(TARGETS navigation_manager DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
+if(BUILD_TESTING)
+  find_package(launch_testing_ament_cmake REQUIRED)
+  add_launch_test(test/test_replanning.py TIMEOUT 45)
+endif()
 ament_package()

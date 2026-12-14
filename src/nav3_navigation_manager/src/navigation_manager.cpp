@@ -69,6 +69,7 @@ class NavigationManager : public rclcpp::Node {
     status_timeout_ = positive("scan_status_timeout_sec", 1.0);
     execution_timeout_ = positive("scan_execution_timeout_sec", 1.0);
     execution_loss_timeout_ = positive("execution_loss_timeout_sec", 2.0);
+    avoidance_timeout_ = positive("avoidance_timeout_sec", 5.0);
     tf_max_age_ = positive("tf_max_age_sec", 0.75);
     scan_ack_timeout_ = positive("scan_ack_timeout_sec", 5.0);
     planning_timeout_ = positive("planning_timeout_sec", 120.0);
@@ -279,6 +280,7 @@ class NavigationManager : public rclcpp::Node {
     path_sent_stamp_ = path.header.stamp;
     path_endpoint_ = path.poses.back().pose.position;
     scan_path_id_.reset();
+    avoidance_started_.reset();
     controller_has_tracked_ = false;
     last_tracking_.reset();
     phase_ = Phase::AwaitScan;
@@ -309,6 +311,13 @@ class NavigationManager : public rclcpp::Node {
       if (!bypass_checks_) abortTask("SCAN replaced the active path unexpectedly");
       return;
     }
+    if (message.state == Status::REPLANNING) {
+      if (!avoidance_started_) avoidance_started_ = Clock::now();
+    } else if (avoidance_started_) {
+      avoidance_started_.reset();
+      // Give the controller its normal tracking deadline after a stopped plan.
+      last_tracking_ = Clock::now();
+    }
     if (message.state == Status::GOAL_REACHED) {
       finishTask(true, "SCAN reports goal reached");
     } else if (!bypass_checks_ && (message.state == Status::LOCAL_PLAN_FAILED ||
@@ -335,6 +344,7 @@ class NavigationManager : public rclcpp::Node {
     auto finished = std::move(active_);
     phase_ = Phase::Idle;
     scan_path_id_.reset();
+    avoidance_started_.reset();
     controller_has_tracked_ = false;
     last_tracking_.reset();
     cancel_requested_ = false;
@@ -384,22 +394,29 @@ class NavigationManager : public rclcpp::Node {
       abortTask("SCAN did not start executing the managed path");
       return;
     }
-    if (!bypass_checks_ && phase_ == Phase::Executing && !controller_has_tracked_ && elapsed > scan_ack_timeout_) {
+    if (!bypass_checks_ && avoidance_started_ &&
+        std::chrono::duration<double>(Clock::now()-*avoidance_started_).count() > avoidance_timeout_) {
+      abortTask("SCAN real-time avoidance timed out");
+      return;
+    }
+    if (!bypass_checks_ && !avoidance_started_ && phase_ == Phase::Executing && !controller_has_tracked_ && elapsed > scan_ack_timeout_) {
       abortTask("SCAN controller did not track the active path");
       return;
     }
-    if (!bypass_checks_ && phase_ == Phase::Executing && controller_has_tracked_ &&
+    if (!bypass_checks_ && !avoidance_started_ && phase_ == Phase::Executing && controller_has_tracked_ &&
         !fresh(last_tracking_, execution_loss_timeout_)) {
       abortTask("SCAN controller stopped tracking the active path");
       return;
     }
     const auto phase = phase_ == Phase::Planning ? "PLANNING" :
-                       phase_ == Phase::AwaitScan ? "WAITING_SCAN" : "EXECUTING";
+                       phase_ == Phase::AwaitScan ? "WAITING_SCAN" :
+                       (status_ && status_->state==Status::REPLANNING ? "REPLANNING" : "EXECUTING");
     publishState(phase);
     auto feedback = std::make_shared<Action::Feedback>();
     feedback->phase = phase;
-    feedback->detail = execution_ && phase_ == Phase::Executing ? execution_->reason :
-                       (status_ ? status_->reason : "");
+    feedback->detail = status_ && status_->state==Status::REPLANNING ? status_->reason :
+                       (execution_ && phase_ == Phase::Executing ? execution_->reason :
+                       (status_ ? status_->reason : ""));
     feedback->distance_remaining = -1.0;
     try {
       feedback->current_pose = currentPose();
@@ -419,6 +436,8 @@ class NavigationManager : public rclcpp::Node {
   }
 
   std::string map_frame_, base_frame_, action_name_;
+  std::optional<Clock::time_point> avoidance_started_;
+  double avoidance_timeout_;
   double permission_timeout_, status_timeout_, execution_timeout_, execution_loss_timeout_, tf_max_age_;
   double scan_ack_timeout_, planning_timeout_, max_task_duration_, endpoint_tolerance_;
   double max_start_motion_;

@@ -14,6 +14,7 @@ nav3_navigation_manager:
     scan_status_timeout_sec: 1.0
     scan_execution_timeout_sec: 1.0
     execution_loss_timeout_sec: 2.0
+    avoidance_timeout_sec: 5.0
     tf_max_age_sec: 0.75
     scan_ack_timeout_sec: 5.0
     planning_timeout_sec: 120.0
