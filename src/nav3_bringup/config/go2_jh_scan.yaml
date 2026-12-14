@@ -1,0 +1,20 @@
+/**:
+  ros__parameters:
+    # Keep the same physical envelope. Finer cells avoid floor/reference
+    # quantization overlap observed in the captured JH snapshot.
+    map.resolution: 0.02
+    # 13,500,000 cells, below the 20M limit. Use a rolling 1.5 m
+    # horizon with the complete robot envelope.
+    map.size: [6.0, 6.0, 3.0]
+    planner.horizon: 1.5
+    planner.max_velocity: 0.75
+    planner.max_acceleration: 0.5
+    controller.max_vx: 0.75
+    controller.max_vy: 0.35
+    controller.max_yaw_rate: 1.0
+    controller.heading_preview_distance: 0.4
+    controller.preview_position_gain: 0.15
+    # Keep the existing local steering threshold.
+    controller.heading_threshold: 0.35
+    # SCAN default: no additional translation command slew limit.
+    controller.max_linear_acceleration: 0.0

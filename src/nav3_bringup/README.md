@@ -4,7 +4,7 @@
 
 `nav3_bringup` 统一启动传感器、定位、PCT、SCAN 和独立的导航任务管理器，也可以启动 `go2control` 底盘速度桥接。它不处理导航目标，也不接管各模块的算法参数。SCAN 发布 `/cmd_vel`，启用底盘后由桥接订阅该话题。
 
-后续 space_10 导航联调的固定目标为 `map` 坐标 `(-4.0, 30.0, 5.542)`；请求文件与手动发送方法见[导航任务管理器说明](../nav3_navigation_manager/README.md#space_10-固定测试目标)。联合启动不会自动发送该目标。
+后续 space_10 完整流程默认使用邻近参考位置 `(-4,30,5.542)` 的已验证固定目标：`map` 坐标 `(-3.975159800,29.962812033,5.785488152)`。目标由配置文件读取，基于本机 Go2 参考和 `pct_path_z_offset=-0.333`，每次仍需实时预检及操作者确认；见[固定目标说明](../nav3_navigation_manager/README.md#space_10-固定测试目标)。联合启动不会自动发送目标。
 
 默认 `robot_model:=go2`，TF 链为 `map → odom → imu_link → base_link → lidar`。
 `base_link` 使用 Unitree Go2 机体原点；雷达安装参数位于传感器包 `config/go2_mount.yaml`，
@@ -18,7 +18,7 @@ BBS 检索器自动接入新帧名。`robot_model:=imu` 可恢复历史 IMU 原�
 
 `/home/zwz/Nav3_ws` 本机实机部署使用 `scripts/start_go2_nav3.sh`，并在其他终端
 加载 `scripts/source_go2_env.bash`，具体命令见[脚本说明](../../scripts/README.md)。
-该主机入口使用 `enp130s0`、严格定位许可、管理器心跳、重力对齐规划帧及近期碰撞窗口；
+该主机入口使用 `enp130s0`、默认宽松定位许可、管理器心跳、重力对齐规划帧及近期碰撞窗口；
 本页其余命令保留通用默认参数。
 
 先在主工作空间完成 `scripts/prepare_non_ros.sh` 和 `scripts/build_ros.sh`，然后在新终端执行：
@@ -41,6 +41,11 @@ ros2 launch nav3_bringup nav3.launch.py timing_diagnostics:=true
 局部地图的 `header.stamp` 来自最新输入点云，不是发布时刻。若许可日志出现 `map_fresh=false`，比较两份 CSV 中的发布、接收和消息时间戳，便可区分发布暂停、接收延迟和输入时间戳过旧。诊断模式只增加日志，不改变许可阈值或导航控制。
 
 定位许可默认在首次成功应用全局定位后持续通过，由 `localization_permission_after_initialization:=true` 控制；未完成首次定位或定位状态被重置时仍为 false。需要恢复按匹配、局部地图和里程计新鲜度持续撤销许可的严格模式时，传入 `localization_permission_after_initialization:=false`。两种模式都不改变导航管理器对当前 `map → base_link` TF 的 0.75 秒检查，也不改变 SCAN 的局部输入超时和底盘速度超时。时间诊断 CSV 仍记录各项新鲜度，并新增 `allowed` 列表示实际发布的许可。
+
+当前日常实机入口显式使用默认宽松模式，不再覆盖成严格模式。该开关只改变定位节点发布许可的规则，
+不跳过首次定位的候选质量、多帧确认和应用检查，也不启用 `manager_bypass_checks`。
+最近实机测试中的严格参数和时间诊断仍保留在对应历史会话目录；参数模式变更需重新启动定位节点，
+不能仅凭 ROS 参数设置成功就认定内部模式已经切换。
 
 若只为联调管理器的拒绝/故障路径，可显式传入 `manager_bypass_checks:=true`；默认是 `false`。此模式跳过管理器的就绪、新鲜度、路径距离一致性与执行故障判断，并以 45 秒任务上限撤销路径。它不改变 SCAN 与底盘的独立保护，具体保留项见[管理器说明](../nav3_navigation_manager/README.md#显式联调放行模式)。
 
@@ -118,7 +123,8 @@ ros2 launch nav3_bringup nav3.launch.py initialization_source:=seeds initial_reg
 | `scan_collision_window_sec` | `0.0` | 大于零时另建近期碰撞窗口，5 Hz 发布 `/fast_lio/collision_map`，不改变定位长窗口。 |
 | `scan_path_z_offset` | `0.0` | SCAN 对参考路径显式施加的高度校准量，默认不加偏移。 |
 | `pct_path_z_offset` | `0.0` | 在 PCT 输出端将原生地面上方 0.5 m 的路径参考平移到机器人参考点；不改变地图或楼层选择，不与 SCAN 偏移重复叠加。 |
-| `scan_ground_filter` | `false` | 本次平地场景的地面分离；要求重力帧和近期碰撞窗口。支撑平面经三帧确认后局部跟踪，基础剔除带为 ±2.5 cm。 |
+| `scan_ground_filter` | `false` | 本次平地场景的地面分离；要求重力帧和近期碰撞窗口。支撑平面经三帧确认后局部跟踪。 |
+| `scan_ground_band_m` | `0.030` | 基础地面带（米），当前为±3厘米；`0.025`可复现历史±2.5厘米。基础过滤与局部判别的种子/候选共用，节点启动后只读。 |
 | `scan_ground_boundary_refinement` | `false` | 临时停用新增的局部地面边界判别作对照；仅为 `true` 时才对基础带外近地点做局部支撑判别。启动后只读，改变模式须重新启动。 |
 | `scan_ground_fit_radius` | `4.0` | 地面拟合候选邻域半径（米）；本轮 Go2 TF 实机测试显式使用 `3.0`。不限制障碍输出范围。 |
 | `chassis_sdk_root` | 主工作空间 `modules/Nav3_Chassis_ws` | 含 `vendor/` 的 SDK 工作空间根目录。 |
@@ -150,4 +156,23 @@ ros2 launch nav3_bringup nav3.launch.py initialization_source:=seeds initial_reg
 
 space_10 已在 Go2 名义安装 TF 下完成一次前方 1 米实机闭环；参数与复现命令见
 [脚本说明](../../scripts/README.md#jh-主机-go2-tf-实机测试)，测量与限制见主仓库实验 29。
-本轮保留严格定位许可、局部碰撞检查及底盘超时停车；重复运行、安装标定和长期稳定性仍待验证。
+实验29当时保留严格定位许可、局部碰撞检查及底盘超时停车；当前日常实机许可模式以前文为准。
+重复运行、安装标定和长期稳定性仍待验证。
+# 局部凹陷判断的受控试验
+
+在开启 `scan_ground_filter:=true` 和 `scan_ground_boundary_refinement:=true` 后，
+可显式设置 `scan_ground_local_depression:=true`，让凹陷聚集判断相对于已验证的局部地面。
+该开关默认关闭、节点启动后只读；旧判别模式仍可单独对照。
+新模式继续要求周围基础地面点数、四象限覆盖、二维支撑、坡度和拟合误差合格，
+该规则本身不扩大基础地面带，也不会直接删除所有低于地面的点。
+基础带目前按操作者要求设置为±3cm；相应改变局部地面种子和候选范围，
+但邻域30cm、至少8点、四象限、坡度5°、RMS8mm、局部高度与凹陷聚集阈值保持原值。
+扩大基础带意味着整体模型±3cm内的凸起和下凹会先归为地面，局部判别不会再恢复这些点为障碍；
+该配置需要单独对照验证，不能据碰撞点减少就宣称真实低矮障碍识别不受影响。
+
+生产诊断 `/fast_lio/ground_filter_status` 的 `filter_version=3`、
+`local_depression_enabled` 标识实际模式，`boundary_rejection_counts` 分项统计
+支撑不足、覆盖不足、局部拟合、局部高度和凹陷保护的保留原因。
+诊断统计按候选点计数；地图膨胀后的碰撞体素数不是同一数量。
+新模式须先用历史点云和真实凹坑/边缘反例验证，再进行经操作者确认的低速实机测试。
+隔离叠加安装时，设置 `NAV3_WORKSPACE_ROOT` 指向实际主工作空间，以正确寻找区域配置和诊断目录。

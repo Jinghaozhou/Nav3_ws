@@ -84,8 +84,9 @@ def _launch(context):
     if mode not in ("auto", "true", "false"):
         raise RuntimeError("region_multistart_enabled 只能是 auto、true 或 false")
     localization_share = Path(get_package_share_directory("kiss_matcher_localization"))
-    sensor_tools = (Path(get_package_prefix("nav3_bringup")).parent
-                    / "modules/Nav3_Sensor_ws/tools/mid360_lidar")
+    workspace_root = Path(os.environ.get(
+        "NAV3_WORKSPACE_ROOT", Path(get_package_prefix("nav3_bringup")).parent))
+    sensor_tools = workspace_root / "modules/Nav3_Sensor_ws/tools/mid360_lidar"
     if seed_setting == "auto":
         if region in ("space_10", "10") and initialization_source == "bbs":
             seed_file = sensor_tools / "config/region_initialization_bbs_space_10.yaml"
@@ -154,7 +155,7 @@ def _launch(context):
     common_time = value("use_sim_time")
     timing_dir = None
     if value("timing_diagnostics") == "true":
-        root = Path(get_package_prefix("nav3_bringup")).parent
+        root = workspace_root
         timing_dir = root / "log" / "timing" / (datetime.now().strftime("%Y%m%d_%H%M%S_%f") + f"_{os.getpid()}")
         timing_dir.mkdir(parents=True, exist_ok=False)
         print(f"[Nav3] 时间诊断记录：{timing_dir}", flush=True)
@@ -257,6 +258,12 @@ def _launch(context):
     if not math.isfinite(collision_window) or collision_window < 0:
         raise RuntimeError("scan_collision_window_sec must be finite and nonnegative")
     ground_filter = value("scan_ground_filter") == "true"
+    ground_band = float(value("scan_ground_band_m"))
+    if not math.isfinite(ground_band) or not 0 < ground_band <= .030:
+        raise RuntimeError("scan_ground_band_m must be within (0, 0.030] metres")
+    local_depression = value("scan_ground_local_depression") == "true"
+    if local_depression and (not ground_filter or value("scan_ground_boundary_refinement") != "true"):
+        raise RuntimeError("scan_ground_local_depression requires ground filtering and boundary refinement")
     ground_fit_radius = float(value("scan_ground_fit_radius"))
     if not math.isfinite(ground_fit_radius) or ground_fit_radius <= 0:
         raise RuntimeError("scan_ground_fit_radius must be finite and positive")
@@ -276,7 +283,9 @@ def _launch(context):
             parameters=[{"use_sim_time": common_time == "true",
                          "floor_reference_frame": "imu_link" if value("robot_model") == "go2" else "base_link",
                          "floor_fit_radius": ground_fit_radius,
-                         "boundary_refinement_enabled": value("scan_ground_boundary_refinement") == "true"}],
+                         "ground_band_m": ground_band,
+                         "boundary_refinement_enabled": value("scan_ground_boundary_refinement") == "true",
+                         "local_depression_enabled": local_depression}],
             output="screen"))
     scan = include("scan_planner", "scan_planner.launch.py", {
         "use_sim_time": common_time,
@@ -377,10 +386,11 @@ def _launch(context):
 def generate_launch_description():
     _configure_console()
     install_prefix = Path(get_package_prefix("nav3_bringup"))
+    workspace_root = Path(os.environ.get("NAV3_WORKSPACE_ROOT", install_prefix.parent))
     # The root build uses --merge-install; source_env.bash exports PCT_MAP_DIR.
-    fallback_map_dir = install_prefix.parent / "data/maps"
+    fallback_map_dir = workspace_root / "data/maps"
     default_map_dir = Path(os.environ.get("PCT_MAP_DIR", fallback_map_dir))
-    chassis_root = install_prefix.parent / "modules/Nav3_Chassis_ws"
+    chassis_root = workspace_root / "modules/Nav3_Chassis_ws"
     return LaunchDescription([
         RegisterEventHandler(OnShutdown(on_shutdown=_on_shutdown)),
         DeclareLaunchArgument("map_pcd", default_value=str(default_map_dir / "building_split_space.pcd")),
@@ -419,7 +429,9 @@ def generate_launch_description():
         DeclareLaunchArgument("scan_path_z_offset", default_value="0.0"),
         DeclareLaunchArgument("pct_path_z_offset", default_value="0.0"),
         DeclareLaunchArgument("scan_ground_filter", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("scan_ground_band_m", default_value="0.030"),
         DeclareLaunchArgument("scan_ground_boundary_refinement", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("scan_ground_local_depression", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("scan_ground_fit_radius", default_value="4.0"),
         DeclareLaunchArgument("scan_debug_visualization", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("scan_debug_publish_rate", default_value="5.0"),

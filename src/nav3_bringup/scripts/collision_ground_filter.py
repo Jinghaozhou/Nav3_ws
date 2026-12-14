@@ -60,7 +60,7 @@ def obstacle_mask(points, plane, tolerance=.025):
     return np.abs(points[:, 2]-(points[:, :2]@plane[:2]+plane[2])) > tolerance
 
 
-def classify_ground_boundary(points, plane, tolerance=.025):
+def classify_ground_boundary(points, plane, tolerance=.025, local_depression=False):
     """Refine borderline points only inside a locally supported floor patch.
 
     Keep the original floor band. A wider *search* band is not a wider removal
@@ -72,7 +72,7 @@ def classify_ground_boundary(points, plane, tolerance=.025):
     plane = np.asarray(plane, dtype=float)
     if (points.ndim != 2 or points.shape[1] != 3 or plane.shape != (3,)
             or not np.isfinite(points).all() or not np.isfinite(plane).all()
-            or not math.isfinite(tolerance) or not 0 < tolerance <= .025):
+            or not math.isfinite(tolerance) or not 0 < tolerance <= .030):
         raise ValueError('Invalid ground-boundary input')
     residual = points[:, 2]-(points[:, :2]@plane[:2]+plane[2])
     keep = np.abs(residual) > tolerance
@@ -99,19 +99,23 @@ def classify_ground_boundary(points, plane, tolerance=.025):
         indices = np.asarray(indices, dtype=int)
         return indices[np.linalg.norm(points[indices, :2]-points[index, :2], axis=1) <= distance]
 
+    rejected = {key: 0 for key in ('support', 'coverage', 'local_fit', 'local_height', 'depression')}
     for index in candidates:
         neighbors = nearby(index, buckets, radius)
         if len(neighbors) < 8:
+            rejected['support'] += 1
             continue
         xy = points[neighbors, :2]-points[index, :2]
         # An edge/line or one-sided ground must not authorize removal.
         quadrants = (xy[:, 0] >= 0).astype(int)*2+(xy[:, 1] >= 0)
         if len(np.unique(quadrants)) < 4 or np.linalg.eigvalsh(xy.T@xy/len(xy))[0] < .001:
+            rejected['coverage'] += 1
             continue
         design = np.c_[xy, np.ones(len(xy))]
         local = np.linalg.lstsq(design, points[neighbors, 2], rcond=None)[0]
         errors = points[neighbors, 2]-design@local
         if np.linalg.norm(local[:2]) > math.tan(math.radians(5)) or np.sqrt(np.mean(errors**2)) > .008:
+            rejected['local_fit'] += 1
             continue
         local_height = points[index, 2]-local[2]
         if residual[index] > 0:
@@ -120,16 +124,32 @@ def classify_ground_boundary(points, plane, tolerance=.025):
         else:
             # Retain a coherent depression, and never extrapolate over a hole.
             peers = nearby(index, negative_buckets, .12)
-            on_floor = len(peers) < 3 and -tolerance <= local_height <= .0125
+            depressed_count = len(peers)
+            if local_depression:
+                # The surrounding, original-band seeds have already passed
+                # coverage and plane-quality checks. A global model offset
+                # alone must not turn a continuous local floor into a hole.
+                peer_height = points[peers, 2] - (
+                    (points[peers, :2] - points[index, :2]) @ local[:2] + local[2])
+                depressed_count = int(np.count_nonzero(peer_height < -.0125))
+            # The base band is configurable, but do not silently widen this
+            # separate local-height/depression protection with it.
+            on_floor = depressed_count < 3 and -.025 <= local_height <= .0125
+            if depressed_count >= 3:
+                rejected['depression'] += 1
+                continue
         if on_floor:
             keep[index] = False
             recovered[index] = True
+        else:
+            rejected['local_height'] += 1
     return keep, recovered, {
         'boundary_candidates': int(len(candidates)),
         'boundary_recovered': int(recovered.sum()),
         'boundary_recovered_above': int((recovered & (residual > 0)).sum()),
         'boundary_recovered_below': int((recovered & (residual < 0)).sum()),
         'boundary_retained': int((keep & (np.abs(residual) < .05)).sum()),
+        'boundary_rejection_counts': rejected,
     }
 
 
@@ -160,9 +180,18 @@ class GroundFilter(Node):
         self.listener = TransformListener(self.buffer, self)
         self.floor_reference_frame = self.declare_parameter('floor_reference_frame', 'base_link').value
         self.declare_parameter('floor_fit_radius', 4.0)
+        self.ground_band_m = self.declare_parameter(
+            'ground_band_m', .030, ParameterDescriptor(read_only=True)).value
+        if not math.isfinite(self.ground_band_m) or not 0 < self.ground_band_m <= .030:
+            raise ValueError('ground_band_m must be finite and within (0, 0.030] metres')
         self.boundary_refinement_enabled = self.declare_parameter(
             'boundary_refinement_enabled', False,
             ParameterDescriptor(read_only=True)).value
+        self.local_depression_enabled = self.declare_parameter(
+            'local_depression_enabled', False,
+            ParameterDescriptor(read_only=True)).value
+        if self.local_depression_enabled and not self.boundary_refinement_enabled:
+            raise ValueError('local_depression_enabled requires boundary_refinement_enabled')
         self.plane = None
         self.confirmations = []
         self.last_warning = 0
@@ -194,7 +223,7 @@ class GroundFilter(Node):
                 if len(self.confirmations) < 3:
                     return
                 self.plane = np.median(self.confirmations, axis=0)
-                self.get_logger().info(f'Initialized nav_odom floor z=ax+by+c: {self.plane.tolist()}; separation band=0.025 m')
+                self.get_logger().info(f'Initialized nav_odom floor z=ax+by+c: {self.plane.tolist()}; separation band={self.ground_band_m:.3f} m')
             else:
                 try:
                     candidate = fit_floor(points, robot, fit_radius=fit_radius)
@@ -207,14 +236,16 @@ class GroundFilter(Node):
             # Missing live support suppresses this snapshot. Elevated points
             # are never filtered as outliers, even when model updates pause.
             residual = points[:, 2]-(points[:, :2]@self.plane[:2]+self.plane[2])
-            if np.count_nonzero(np.abs(residual) < .025) < 120:
+            if np.count_nonzero(np.abs(residual) <= self.ground_band_m) < 120:
                 raise ValueError('Fixed floor plane no longer has sufficient live support')
             if self.boundary_refinement_enabled:
-                keep, recovered, diagnostics = classify_ground_boundary(points, self.plane)
+                keep, recovered, diagnostics = classify_ground_boundary(
+                    points, self.plane, tolerance=self.ground_band_m,
+                    local_depression=self.local_depression_enabled)
             else:
                 # Ablation: exactly the original support-plane band, with no
                 # local neighborhood classification or extra point removal.
-                keep = obstacle_mask(points, self.plane)
+                keep = obstacle_mask(points, self.plane, tolerance=self.ground_band_m)
                 recovered = np.zeros(len(points), dtype=bool)
                 count = int((keep & (np.abs(residual) < .05)).sum())
                 diagnostics = {
@@ -234,10 +265,11 @@ class GroundFilter(Node):
             if self.frames % 5 == 0:
                 self.status.publish(String(data=json.dumps({'plane': self.plane.tolist(),
                     'input': len(points), 'ground': int((~keep).sum()), 'obstacles': int(keep.sum()),
-                    'filter_version': 2, 'cloud_stamp_ns': stamp.nanoseconds,
+                    'filter_version': 3, 'cloud_stamp_ns': stamp.nanoseconds,
                     'boundary_refinement_enabled': self.boundary_refinement_enabled,
                     'boundary_evaluated': self.boundary_refinement_enabled,
-                    'ground_band_m': .025, **diagnostics})))
+                    'local_depression_enabled': self.local_depression_enabled,
+                    'ground_band_m': self.ground_band_m, **diagnostics})))
         except Exception as error:
             now = self.get_clock().now().nanoseconds
             if now-self.last_warning > 2_000_000_000:

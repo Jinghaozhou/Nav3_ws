@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import json
 import numpy as np
 path = Path(__file__).resolve().parents[1] / 'scripts/collision_ground_filter.py'
 spec = importlib.util.spec_from_file_location('ground_filter', path)
@@ -104,5 +105,73 @@ class GroundContract(unittest.TestCase):
         self.assertFalse(keep[-2], 'continuous local floor model explains this boundary return')
         self.assertTrue(recovered[-2])
         self.assertTrue(keep[-1], '3 cm above the local floor is still an obstacle')
+
+    def test_local_depression_rule_recovers_supported_model_offset_but_keeps_a_real_hole(self):
+        x, y = np.meshgrid(np.linspace(-.28, .28, 11), np.linspace(-.28, .28, 11))
+        floor = np.c_[x.ravel(), y.ravel(), np.full(x.size, -.461)]
+        shifted_ground = np.array([[0., 0., -.467], [.04, 0., -.466], [0., .04, -.467]])
+        hole = np.array([[.10, .10, -.487], [.13, .10, -.487], [.10, .13, -.487]])
+        cloud = np.r_[floor, shifted_ground, hole]
+        plane = np.array([0., 0., -.44])
+        old, _, _ = module.classify_ground_boundary(cloud, plane)
+        new, recovered, diagnostics = module.classify_ground_boundary(cloud, plane, local_depression=True)
+        self.assertTrue(old[-6:].all())
+        self.assertFalse(new[-6:-3].any(), 'a few millimetres below supported local floor is ground')
+        self.assertTrue(new[-3:].all(), '26 mm below the local floor remains a coherent depression')
+        self.assertEqual(diagnostics['boundary_rejection_counts']['depression'], 3)
+        self.assertTrue(recovered[-6:-3].all())
+        self.assertFalse(recovered[-3:].any())
+
+    def test_new_rule_keeps_edges_raised_objects_and_unsupported_pit_bottom(self):
+        x, y = np.meshgrid(np.linspace(-.28, .28, 11), np.linspace(-.28, .28, 11))
+        floor = np.c_[x.ravel(), y.ravel(), np.full(x.size, -.461)]
+        targets = np.array([[0., 0., -.41], [.04, 0., -.39], [0., .04, -.52]])
+        for support in (floor, floor[floor[:, 0] > .05], floor[:4],
+                        np.c_[x.ravel(), y.ravel(), np.full(x.size, -.48)]):
+            cloud = np.r_[support, targets]
+            keep, recovered, _ = module.classify_ground_boundary(
+                cloud, np.array([0., 0., -.44]), local_depression=True)
+            self.assertTrue(keep[-3:].all())
+            self.assertFalse(recovered[-3:].any())
+
+    def test_new_rule_requires_surrounding_seeds_for_negative_candidates(self):
+        x, y = np.meshgrid(np.linspace(-.28, .28, 11), np.linspace(-.28, .28, 11))
+        floor = np.c_[x.ravel(), y.ravel(), np.full(x.size, -.461)]
+        targets = np.array([[0., 0., -.467], [.04, 0., -.466], [0., .04, -.467]])
+        for support in (floor[floor[:, 0] > .05], floor[:4],
+                        np.c_[x.ravel(), np.zeros(x.size), np.full(x.size, -.461)]):
+            keep, recovered, diagnostics = module.classify_ground_boundary(
+                np.r_[support, targets], np.array([0., 0., -.44]), local_depression=True)
+            self.assertTrue(keep[-3:].all())
+            self.assertFalse(recovered[-3:].any())
+            self.assertEqual(sum(diagnostics['boundary_rejection_counts'].values()),
+                             diagnostics['boundary_retained'])
+
+    def test_recorded_ground_offset_collision_neighborhood(self):
+        data = json.loads((Path(__file__).parent/'data/ground_local_offset_20261201.json').read_text())
+        points, plane = np.array(data['points']), np.array(data['plane'])
+        index = np.argmin(np.linalg.norm(points-np.array(data['trigger']), axis=1))
+        old, _, _ = module.classify_ground_boundary(points, plane)
+        new, recovered, _ = module.classify_ground_boundary(points, plane, local_depression=True)
+        self.assertTrue(old[index])
+        self.assertFalse(new[index])
+        self.assertTrue(recovered[index])
+        # Coherent depression below the same supported local surface must stay.
+        hole = points[index]+np.array([[0., 0., -.02], [.02, 0., -.02], [0., .02, -.02]])
+        keep, recovered, _ = module.classify_ground_boundary(
+            np.r_[points, hole], plane, local_depression=True)
+        self.assertTrue(keep[-3:].all())
+        self.assertFalse(recovered[-3:].any())
+
+    def test_thirty_mm_band_does_not_require_boundary_refinement_for_borderline_returns(self):
+        plane = np.array([0., 0., -.44])
+        points = np.array([[0., 0., -.412], [0., 0., -.468], [0., 0., -.405], [0., 0., -.475]])
+        self.assertTrue(module.obstacle_mask(points, plane, tolerance=.025).all())
+        expected = np.array([False, False, True, True])
+        np.testing.assert_array_equal(module.obstacle_mask(points, plane, tolerance=.030), expected)
+        for mode in (False, True):
+            keep, recovered, _ = module.classify_ground_boundary(points, plane, tolerance=.030, local_depression=mode)
+            np.testing.assert_array_equal(keep, expected)
+            self.assertFalse(recovered.any(), 'base-band removal must not be reported as local recovery')
 
 if __name__ == '__main__': unittest.main()

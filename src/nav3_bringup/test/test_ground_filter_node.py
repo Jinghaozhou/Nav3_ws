@@ -40,8 +40,11 @@ class GroundCallbackContract(unittest.TestCase):
         z[(abs(x.ravel()) < .31) & (abs(y.ravel()) < .31)] -= .006
         self.floor = np.c_[x.ravel(), y.ravel(), z]
 
-    def make_node(self, enabled=None):
+    def make_node(self, enabled=None, local=False, band=.025):
         overrides = [] if enabled is None else [Parameter('boundary_refinement_enabled', value=enabled)]
+        overrides.append(Parameter('local_depression_enabled', value=local))
+        # Existing historical contracts explicitly exercise the previous 25 mm band.
+        overrides.append(Parameter('ground_band_m', value=band))
         node = module.GroundFilter(parameter_overrides=overrides)
         node.floor_reference_frame = 'imu_link'
         node.set_parameters([Parameter('floor_fit_radius', value=3.)])
@@ -120,6 +123,36 @@ class GroundCallbackContract(unittest.TestCase):
         result = self.node.set_parameters([Parameter('boundary_refinement_enabled', value=True)])
         self.assertFalse(result[0].successful)
         self.assertFalse(self.node.get_parameter('boundary_refinement_enabled').value)
+        self.assertFalse(self.node.local_depression_enabled)
+        result = self.node.set_parameters([Parameter('local_depression_enabled', value=True)])
+        self.assertFalse(result[0].successful)
+
+    def test_new_rule_callback_identifies_mode_without_changing_acquisition_stamp(self):
+        self.node.destroy_node()
+        self.node = self.make_node(True, local=True)
+        self.warm_up()
+        message = self.cloud(np.r_[self.floor, [[0., 0., -.467]]], 127)
+        for _ in range(5): self.node.on_cloud(message)
+        self.assertEqual(self.node.publisher.value.header.stamp, message.header.stamp)
+        status = json.loads(self.node.status.value.data)
+        self.assertEqual(status['filter_version'], 3)
+        self.assertTrue(status['local_depression_enabled'])
+        self.assertIn('boundary_rejection_counts', status)
+
+    def test_thirty_mm_band_reaches_both_classifier_modes_and_diagnostics(self):
+        for local, refine in ((False, False), (False, True), (True, True)):
+            with self.subTest(local=local, refine=refine):
+                self.node.destroy_node()
+                self.node = self.make_node(refine, local=local, band=.030)
+                self.warm_up()
+                message = self.cloud(np.r_[self.floor, [[0., 0., -.468], [0., 0., -.405]]], 127)
+                for _ in range(5): self.node.on_cloud(message)
+                result = point_cloud2.read_points_numpy(self.node.publisher.value, field_names=('x', 'y', 'z'))
+                self.assertEqual(len(result), 1, '28 mm offset is ground, 35 mm raised return remains')
+                self.assertAlmostEqual(float(result[0, 2]), -.405, places=6)
+                self.assertEqual(self.node.publisher.value.header.stamp, message.header.stamp)
+                self.assertEqual(json.loads(self.node.status.value.data)['ground_band_m'], .030)
+                self.assertFalse(self.node.set_parameters([Parameter('ground_band_m', value=.025)])[0].successful)
 
 
 if __name__ == '__main__':
