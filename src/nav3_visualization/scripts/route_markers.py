@@ -63,7 +63,13 @@ class RouteMarkers(Node):
     def __init__(self):
         super().__init__('nav3_route_markers')
         share = Path(get_package_share_directory('nav3_navigation_manager'))
-        self.targets = route_markers(yaml.safe_load((share / 'config/entry_route.yaml').read_text()))
+        route_file = Path(self.declare_parameter(
+            'route_config', str(share / 'config/entry_route.yaml')).value)
+        self.targets = []
+        if route_file.is_file():
+            self.targets = route_markers(yaml.safe_load(route_file.read_text()))
+        else:
+            self.get_logger().warn(f'未配置固定路线标记：{route_file}；继续显示当前导航端点')
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                          durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.publisher = self.create_publisher(MarkerArray, '/nav3/viz/route_goals', qos)

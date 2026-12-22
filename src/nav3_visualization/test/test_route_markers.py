@@ -13,7 +13,10 @@ spec.loader.exec_module(viz)
 
 
 def test_route_targets():
-    config = yaml.safe_load((ROOT.parent / 'nav3_navigation_manager/config/entry_route.yaml').read_text())
+    # Synthetic labels exercise marker serialization; no measured route is implied.
+    config = {'frame_id': 'map', 'goals': [
+        {'name': f'region{region}', 'target': [float(i), 0., 0.]}
+        for i, region in enumerate([11, 12, 6, 7, 8, 10])]}
     markers = viz.route_markers(config)
     assert [m.text for m in markers[1::2]] == [
         'R11', 'R12', 'R6', 'R7', 'R8', 'R10 END']
