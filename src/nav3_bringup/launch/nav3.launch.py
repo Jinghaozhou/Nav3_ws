@@ -44,7 +44,7 @@ class _BringupConsoleFilter(logging.Filter):
                 return not self.stopping
             return name.startswith((
                 "navigation_localizer-", "bbs_retriever-",
-                "bringup_status.py-",
+                "bringup_status.py-", "region_tracker-",
             ))
         return record.levelno >= logging.ERROR and not self.stopping
 
@@ -87,7 +87,14 @@ def _launch(context):
     workspace_root = Path(os.environ.get(
         "NAV3_WORKSPACE_ROOT", Path(get_package_prefix("nav3_bringup")).parent))
     sensor_tools = workspace_root / "modules/Nav3_Sensor_ws/tools/mid360_lidar"
-    if seed_setting == "auto":
+    region_recovery = value("region_recovery") == "true"
+    if region_recovery and initialization_source != "bbs":
+        raise RuntimeError("自动区域恢复目前只支持整机BBS入口")
+    recovery_output = Path(value("region_recovery_output")).expanduser().resolve()
+    if region_recovery:recovery_output.mkdir(parents=True,exist_ok=False)
+    if seed_setting == "auto" and initialization_source == "bbs":
+        seed_file = sensor_tools / "config/region_initialization_all_spaces.yaml"
+    elif seed_setting == "auto":
         if region in ("space_10", "10") and initialization_source == "bbs":
             seed_file = sensor_tools / "config/region_initialization_bbs_space_10.yaml"
         elif region in ("space_2", "2"):
@@ -110,6 +117,11 @@ def _launch(context):
                                           str(item.get("region_id")))
                                  for item in regions if isinstance(item, dict)):
             raise RuntimeError(f"区域 {region!r} 与候选文件 {seed_file} 不匹配")
+        if region_recovery:
+            dynamic={int(item.get("region_id",0)) for item in regions
+                     if isinstance(item,dict) and item.get("dynamic_candidates_only") is True}
+            if dynamic != set(range(1,14)):
+                raise RuntimeError("区域恢复要求13区动态候选配置，不能沿用单区入口种子文件")
         expected_hash = profile.get("map_sha256")
         if expected_hash and _digest(map_file) != expected_hash:
             raise RuntimeError(f"地图哈希与区域候选文件不匹配：{seed_file}")
@@ -168,15 +180,12 @@ def _launch(context):
     if initialization_source == "bbs":
         bbs_setting = value("bbs_config")
         if bbs_setting == "auto":
-            if region in ("space_10", "10"):
-                bbs_config = sensor_tools / "config/bbs_initialization_space_10.json"
-            elif region in ("space_2", "2"):
-                bbs_config = sensor_tools / "config/bbs_initialization.json"
-            else:
-                raise RuntimeError(f"区域 {region!r} 没有默认 BBS 配置；请指定 bbs_config")
+            sys.path.insert(0,str(sensor_tools / "scripts"))
+            from bbs_database import bbs_config_for_region
+            bbs_config=bbs_config_for_region(region)
         else:
             bbs_config = Path(bbs_setting).expanduser().resolve()
-        retriever_script = sensor_tools / "scripts/bbs_retriever.py"
+        retriever_script = sensor_tools / ("scripts/regional_bbs_retriever.py" if region_recovery else "scripts/bbs_retriever.py")
         sensor_config = sensor_tools / "config/continuous_localization.yaml"
         for required in (bbs_config, retriever_script, sensor_config):
             if not required.is_file():
@@ -200,11 +209,26 @@ def _launch(context):
             }
         finally:
             database.close()
+        recovery_args=[]
+        if region_recovery:
+            import json
+            index=sensor_tools/"reference_maps/region_tracking"
+            graph_path=Path(value("region_adjacency")).expanduser().resolve()
+            graph=json.loads(graph_path.read_text())
+            meta=json.loads((index/"manifest.json").read_text())
+            if graph["map_sha256"]!=database.map_sha or meta["map_sha256"]!=database.map_sha or graph["index_sha256"]!=meta["index_sha256"]:
+                raise RuntimeError("区域索引/邻接表与当前地图不一致")
+            if {int(k) for k in graph["neighbors"]} != set(range(1,14)):
+                raise RuntimeError("区域恢复邻接表必须包含全部13区")
+            from recovery_policy import RecoveryPolicy
+            RecoveryPolicy(graph["neighbors"],float(value("region_recovery_budget_sec")),int(value("region_recovery_min_failures")))
+            recovery_args=["--output",str(recovery_output),"--adjacency",str(graph_path),
+                           "--budget",value("region_recovery_budget_sec"),"--failures",value("region_recovery_min_failures")]
         retriever = ExecuteProcess(
             cmd=["/usr/bin/python3", str(retriever_script),
                  "--config", str(bbs_config), "--map", str(map_file),
                  "--odom-body-frame", "imu_link" if value("robot_model") == "go2" else "base_link",
-                 "--ros-args", "-p", f"use_sim_time:={common_time}"],
+                 *recovery_args,"--ros-args", "-p", f"use_sim_time:={common_time}"],
             name="bbs_retriever",
             output="screen",
             on_exit=[EmitEvent(event=Shutdown(reason="BBS 检索器退出"))],
@@ -226,6 +250,12 @@ def _launch(context):
             **bbs_parameters,
         }, yaml_launch=True)
         localization_actions = [retriever, localization]
+        if region_recovery:
+            localization_actions.append(ExecuteProcess(
+                cmd=["/usr/bin/python3",str(sensor_tools/"scripts/region_tracker.py"),"--map",str(map_file),
+                     "--index",str(index),"--output",str(recovery_output),"--pose-frame","base_link",
+                     "--ros-args","-p",f"use_sim_time:={common_time}"],name="region_tracker",output="screen",
+                on_exit=[EmitEvent(event=Shutdown(reason="区域维护节点退出"))]))
     else:
         localization = include("kiss_matcher_localization",
                                "navigation_localization.launch.yaml", {
@@ -394,6 +424,11 @@ def generate_launch_description():
     return LaunchDescription([
         RegisterEventHandler(OnShutdown(on_shutdown=_on_shutdown)),
         DeclareLaunchArgument("map_pcd", default_value=str(default_map_dir / "building_split_space.pcd")),
+        DeclareLaunchArgument("region_recovery",default_value="true",choices=["true","false"]),
+        DeclareLaunchArgument("region_recovery_output",default_value=str(workspace_root/"log/region_sessions"/datetime.now().strftime("%Y%m%d_%H%M%S_%f"))),
+        DeclareLaunchArgument("region_adjacency",default_value=str(workspace_root/"modules/Nav3_Sensor_ws/tools/mid360_lidar/config/region_adjacency.json")),
+        DeclareLaunchArgument("region_recovery_budget_sec",default_value="45.0"),
+        DeclareLaunchArgument("region_recovery_min_failures",default_value="3"),
         DeclareLaunchArgument("initial_region", default_value="space_10"),
         DeclareLaunchArgument("initialization_source", default_value="bbs", choices=["bbs", "seeds"]),
         DeclareLaunchArgument("bbs_config", default_value="auto"),

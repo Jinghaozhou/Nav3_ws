@@ -16,6 +16,10 @@ groups:
     - /fast_lio/health
     - /fast_lio/window_status
   navigation:
+    - /localization/current_region
+    - /localization/region_transition
+    - /localization/region_marker
+    - /localization/region_recovery
     - /localization/status
     - /localization/navigation_allowed
     - /localization/map_path

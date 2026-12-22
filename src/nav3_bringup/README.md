@@ -14,6 +14,14 @@ BBS 检索器自动接入新帧名。`robot_model:=imu` 可恢复历史 IMU 原�
 旧 bag 回放时只提供 `/lidar_points` 和 `/imu`，由新节点重新生成里程计和 TF。
 修改参考点后，实机测试还需复核碰撞包络、路径高度及历史固定定位候选的物理参考点。
 
+## 区域维护与邻区恢复
+
+默认 `region_recovery:=true`，仅用于本页单路BBS入口，支持space_1～space_13。区域维护以map→base_link和权威定位状态确认当前space；失配后冻结最后可靠区域，先搜索该区，再按候选邻接表搜索一跳邻区。每区至少45秒及3次有效失败；缺输入/缺TF不计区域失败。恢复候选仍需VGICP、歧义、两窗、时效及1m/15°应用保护，无KISS或自动全图扩张。区域提示不保证实际定位正确。
+
+参数 `region_recovery_budget_sec`、`region_recovery_min_failures`、`region_adjacency` 和 `region_recovery_output` 可在启动时指定。邻接表由三维标签接触生成，是待现场核对的搜索候选关系，不是通行认证；默认space_10邻区为11、12。`region_recovery:=false`关闭自动切区，固定seeds模式必须关闭该功能。首次尚无可靠区时保留启动区，不猜邻区。
+
+运行时查看 `/localization/current_region`、`/localization/region_recovery`；统一RViz显示当前区域。每轮日志在 `log/region_sessions/唯一时间戳/`；integration/diagnostic录包增加区域状态、跨区事件、文字标记和恢复事件。模型/地图/索引数据需另行部署。切区通过新增ConfigureRecovery服务和候选recovery_generation原子对齐，因此需重建定位接口并整轮重启；旧结果不会借用新模型应用。源码与隔离验证不等同于完整整机已部署或Go2实扫通过。
+
 ## 使用
 
 `/home/zwz/Nav3_ws` 本机实机部署使用 `scripts/start_go2_nav3.sh`，并在其他终端
@@ -61,7 +69,7 @@ ros2 launch nav3_bringup nav3.launch.py manager_bypass_checks:=true
 
 局部地图以约 1 Hz 发布。联调时若 SCAN 因发布抖动报告局部地图超时，可临时传入 `scan_map_timeout:=3.0`；默认仍为 1.5 秒。
 
-默认启动实体 MID360，地图为主工作空间 `data/maps/building_split_space.pcd`，首次区域为 `space_10`，使用 BBS 动态候选做初定位，RViz 不启动。bringup 复用传感器模块的 BBS 检索脚本与定位配置：先校验统一地图、`space_10` 区域配置和 Git 忽略目录中的 BBS 模型，再启动检索器与权威定位节点；两个窗口确认成功后才应用 `map → odom`。默认不录 rosbag，底盘也不启动。BBS 模型需要按传感器模块说明在本机单独准备。雷达网口仍须按传感器模块的说明事先配置。只检查无雷达场景的启动结构时，可以使用 `driver:=false`；此时不会有真实局部地图和里程计，导航管理器应保持等待状态。回放时还要设 `use_sim_time:=true` 并提供 `/clock`、雷达和 IMU 数据。
+默认启动实体 MID360，地图为主工作空间 `data/maps/building_split_space.pcd`，首次区域为 `space_10`，使用 BBS 动态候选做初定位，RViz 不启动。bringup 复用传感器模块的 BBS 检索脚本与定位配置：先校验统一地图、启动区配置和 Git 忽略目录中的 BBS 模型，再启动检索器与权威定位节点；两个窗口确认成功后才应用 `map → odom`。默认不录 rosbag，底盘也不启动。BBS 模型需要按传感器模块说明在本机单独准备。雷达网口仍须按传感器模块的说明事先配置。只检查无雷达场景的启动结构时，可以使用 `driver:=false`；此时不会有真实局部地图和里程计，导航管理器应保持等待状态。回放时还要设 `use_sim_time:=true` 并提供 `/clock`、雷达和 IMU 数据。
 
 底盘默认不启动。先用空跑模式检查统一启动的 `/cmd_vel` 订阅，不连接机器人 SDK：
 

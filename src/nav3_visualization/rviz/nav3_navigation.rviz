@@ -6,6 +6,16 @@ Panels:
 Visualization Manager:
   Class: ""
   Displays:
+    - Class: rviz_default_plugins/Marker
+      Name: 当前区域
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /localization/region_marker
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
       Name: Route Goals (全局目标点)
