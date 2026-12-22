@@ -1,0 +1,24 @@
+reference_anchor:
+- -4.0
+- 30.0
+- 5.542
+selected_goal:
+- -3.975159799676308
+- 29.962812033350495
+- 5.785488151566924
+frame_id: map
+map: building_split_space.pcd
+robot_reference: Go2 base_link
+pct_path_z_offset: -0.333
+validation_date: '2026-11-27'
+validation_type: PCT planning only, no physical motion
+start_source: last recorded Go2 map->base_link, not live pose
+recorded_start:
+- -1.1680084741592451
+- 37.04258224873446
+- 5.806689650313867
+path_poses: 64
+path_length_m: 7.514234223897631
+endpoint_error_m: 0.0
+requires_live_preflight: true
+requires_operator_confirmation: true

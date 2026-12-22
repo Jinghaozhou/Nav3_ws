@@ -1,0 +1,22 @@
+frame_id: map
+selected_goal:
+- -1.675159689163527
+- 35.66281237585743
+- 5.808375984673432
+map: building_split_space.pcd
+robot_reference: Go2 base_link
+pct_path_z_offset: -0.333
+validation_date: '2026-11-28'
+validation_type: static PCT and recorded obstacle snapshot only, no physical motion
+recorded_start:
+- -1.3136372098798998
+- 36.62941345700659
+- 5.802060828179148
+path_length_m: 1.0647596945705835
+collision_snapshot_samples: 122
+collision_snapshot_blocked: 0
+source_bag: fixed_goal_localization_fix_20261127_235945
+requires_live_preflight: true
+requires_operator_confirmation: true
+client_max_route_length_m: 1.5
+original_goal_file: space10_fixed_goal.yaml

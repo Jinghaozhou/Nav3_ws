@@ -1,0 +1,38 @@
+validation_date: '2026-11-28'
+map: building_split_space.pcd
+robot_reference: Go2 base_link
+pct_path_z_offset: -0.333
+selected_goal:
+- -2.775159739855212
+- 35.36281214715257
+- 5.799672531258299
+live_selection_start:
+- -0.44655284732102674
+- 36.92762519990692
+- 5.799095970876361
+start_region:
+  frame_id: map
+  center:
+  - -0.45
+  - 36.93
+  - 5.8
+  xy_radius_m: 0.5
+  z_tolerance_m: 0.2
+route_length_m: 2.822836959717099
+cloud_stamp_ns: 1795853089801878452
+cloud_points: 3656
+snapshot_clearance:
+  samples: 314
+  blocked: 0
+  occupied: 0
+  outside_or_unknown: 0
+  first_blocked:
+  - 0
+  - 0
+  - 0
+validation_scope: PCT endpoint requery and live filtered obstacle snapshot full route
+  envelope check; not physical arrival
+requires_live_preflight: true
+requires_operator_confirmation: true
+min_route_length_m: 2.0
+max_route_length_m: 4.0

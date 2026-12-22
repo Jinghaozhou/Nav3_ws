@@ -6,6 +6,26 @@ Panels:
 Visualization Manager:
   Class: ""
   Displays:
+    - Class: rviz_default_plugins/Marker
+      Name: 当前区域
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /localization/region_marker
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Route Goals (全局目标点)
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /nav3/viz/route_goals
+      Value: true
     - Class: rviz_default_plugins/Grid
       Enabled: true
       Name: Grid
@@ -66,6 +86,20 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /scan_planner/local_path
+      Value: true
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Actual Robot Path (实际行走轨迹)
+      Color: 80; 255; 80
+      Buffer Length: 1
+      Line Style: Billboards
+      Line Width: 0.06
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /localization/map_path
       Value: true
     - Class: rviz_default_plugins/Path
       Enabled: false

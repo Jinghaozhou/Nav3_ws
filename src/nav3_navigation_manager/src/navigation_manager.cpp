@@ -60,6 +60,7 @@ class NavigationManager : public rclcpp::Node {
     const auto endpoints_topic = declare_parameter<std::string>(
         "navigation_endpoints_topic", "/nav3/navigation_endpoints");
     const auto state_topic = declare_parameter<std::string>("state_topic", "/nav3/navigation_state");
+    const auto heartbeat_topic = declare_parameter<std::string>("task_heartbeat_topic", "/nav3/task_heartbeat");
     bypass_checks_ = declare_parameter<bool>("bypass_checks", false);
     bypass_max_task_duration_ = positive("bypass_max_task_duration_sec", 45.0);
     start_z_override_enabled_ = declare_parameter<bool>("start_z_override_enabled", false);
@@ -71,6 +72,7 @@ class NavigationManager : public rclcpp::Node {
     status_timeout_ = positive("scan_status_timeout_sec", 1.0);
     execution_timeout_ = positive("scan_execution_timeout_sec", 1.0);
     execution_loss_timeout_ = positive("execution_loss_timeout_sec", 2.0);
+    avoidance_timeout_ = positive("avoidance_timeout_sec", 5.0);
     tf_max_age_ = positive("tf_max_age_sec", 0.75);
     scan_ack_timeout_ = positive("scan_ack_timeout_sec", 5.0);
     planning_timeout_ = positive("planning_timeout_sec", 120.0);
@@ -92,6 +94,7 @@ class NavigationManager : public rclcpp::Node {
         endpoints_topic, rclcpp::QoS(1).reliable().transient_local());
     state_pub_ = create_publisher<std_msgs::msg::String>(
         state_topic, rclcpp::QoS(1).reliable().transient_local());
+    heartbeat_pub_ = create_publisher<std_msgs::msg::Bool>(heartbeat_topic,rclcpp::QoS(1).reliable());
     permission_sub_ = create_subscription<std_msgs::msg::Bool>(
         permission_topic, rclcpp::QoS(1).reliable(),
         [this](std_msgs::msg::Bool::ConstSharedPtr message) {
@@ -202,6 +205,9 @@ class NavigationManager : public rclcpp::Node {
   void onAccepted(const std::shared_ptr<GoalHandle> goal_handle) {
     reserved_ = false;
     active_ = goal_handle;
+    std_msgs::msg::Bool heartbeat;
+    heartbeat.data=true;
+    heartbeat_pub_->publish(heartbeat);
     target_ = goal_handle->get_goal()->target;
     phase_ = Phase::Planning;
     task_started_ = phase_started_ = Clock::now();
@@ -267,12 +273,20 @@ class NavigationManager : public rclcpp::Node {
         abortTask("robot moved during planning or PCT path start is inconsistent");
         return;
       }
+      // PCT snaps endpoints to its elevation/grid representation. The action
+      // still promises the requested physical XYZ; connect the last short
+      // segment and let SCAN collision-check it before execution.
+      if (distance(path.poses.back().pose.position,target_.pose.position)>1e-6) {
+        if(path.poses.size()>=200000) {abortTask("PCT path has no capacity for the requested endpoint");return;}
+        path.poses.push_back(target_);
+      }
     }
     path.header.stamp = now();
     baseline_path_id_ = status_ ? status_->path_id : 0;
     path_sent_stamp_ = path.header.stamp;
     path_endpoint_ = path.poses.back().pose.position;
     scan_path_id_.reset();
+    avoidance_started_.reset();
     controller_has_tracked_ = false;
     last_tracking_.reset();
     phase_ = Phase::AwaitScan;
@@ -302,6 +316,13 @@ class NavigationManager : public rclcpp::Node {
     if (message.path_id != *scan_path_id_) {
       if (!bypass_checks_) abortTask("SCAN replaced the active path unexpectedly");
       return;
+    }
+    if (message.state == Status::REPLANNING) {
+      if (!avoidance_started_) avoidance_started_ = Clock::now();
+    } else if (avoidance_started_) {
+      avoidance_started_.reset();
+      // Give the controller its normal tracking deadline after a stopped plan.
+      last_tracking_ = Clock::now();
     }
     if (message.state == Status::GOAL_REACHED) {
       finishTask(true, "SCAN reports goal reached");
@@ -341,6 +362,7 @@ class NavigationManager : public rclcpp::Node {
     auto finished = std::move(active_);
     phase_ = Phase::Idle;
     scan_path_id_.reset();
+    avoidance_started_.reset();
     controller_has_tracked_ = false;
     last_tracking_.reset();
     cancel_requested_ = false;
@@ -353,6 +375,9 @@ class NavigationManager : public rclcpp::Node {
   void abortTask(const std::string &message) { finishTask(false, message); }
 
   void tick() {
+    std_msgs::msg::Bool heartbeat;
+    heartbeat.data=static_cast<bool>(active_);
+    heartbeat_pub_->publish(heartbeat);
     if (!active_) {
       const auto problem = readinessProblem();
       publishState(problem.empty() ? "READY" : "WAITING: " + problem);
@@ -387,22 +412,29 @@ class NavigationManager : public rclcpp::Node {
       abortTask("SCAN did not start executing the managed path");
       return;
     }
-    if (!bypass_checks_ && phase_ == Phase::Executing && !controller_has_tracked_ && elapsed > scan_ack_timeout_) {
+    if (!bypass_checks_ && avoidance_started_ &&
+        std::chrono::duration<double>(Clock::now()-*avoidance_started_).count() > avoidance_timeout_) {
+      abortTask("SCAN real-time avoidance timed out");
+      return;
+    }
+    if (!bypass_checks_ && !avoidance_started_ && phase_ == Phase::Executing && !controller_has_tracked_ && elapsed > scan_ack_timeout_) {
       abortTask("SCAN controller did not track the active path");
       return;
     }
-    if (!bypass_checks_ && phase_ == Phase::Executing && controller_has_tracked_ &&
+    if (!bypass_checks_ && !avoidance_started_ && phase_ == Phase::Executing && controller_has_tracked_ &&
         !fresh(last_tracking_, execution_loss_timeout_)) {
       abortTask("SCAN controller stopped tracking the active path");
       return;
     }
     const auto phase = phase_ == Phase::Planning ? "PLANNING" :
-                       phase_ == Phase::AwaitScan ? "WAITING_SCAN" : "EXECUTING";
+                       phase_ == Phase::AwaitScan ? "WAITING_SCAN" :
+                       (status_ && status_->state==Status::REPLANNING ? "REPLANNING" : "EXECUTING");
     publishState(phase);
     auto feedback = std::make_shared<Action::Feedback>();
     feedback->phase = phase;
-    feedback->detail = execution_ && phase_ == Phase::Executing ? execution_->reason :
-                       (status_ ? status_->reason : "");
+    feedback->detail = status_ && status_->state==Status::REPLANNING ? status_->reason :
+                       (execution_ && phase_ == Phase::Executing ? execution_->reason :
+                       (status_ ? status_->reason : ""));
     feedback->distance_remaining = -1.0;
     try {
       feedback->current_pose = currentPose();
@@ -422,6 +454,8 @@ class NavigationManager : public rclcpp::Node {
   }
 
   std::string map_frame_, base_frame_, action_name_;
+  std::optional<Clock::time_point> avoidance_started_;
+  double avoidance_timeout_;
   double permission_timeout_, status_timeout_, execution_timeout_, execution_loss_timeout_, tf_max_age_;
   double scan_ack_timeout_, planning_timeout_, max_task_duration_, endpoint_tolerance_;
   double max_start_motion_;
@@ -434,6 +468,7 @@ class NavigationManager : public rclcpp::Node {
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr managed_path_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr endpoints_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr heartbeat_pub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr permission_sub_;
   rclcpp::Subscription<Status>::SharedPtr status_sub_;
   rclcpp::Subscription<Execution>::SharedPtr execution_sub_;

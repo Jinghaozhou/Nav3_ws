@@ -49,6 +49,7 @@ def main():
     if args.chassis == "false":
         print("[Nav3] Go2 底盘桥接：未启用", flush=True)
     state = {}
+    startup_reported = False
     start = time.monotonic()
     try:
         while rclpy.ok():
@@ -73,6 +74,11 @@ def main():
                     print(f"[Nav3] {label}：节点已加载{suffix}", flush=True)
                 elif next_state in ("exited", "missing"):
                     print(f"[Nav3] {label}：节点未就绪，缺少 {', '.join(sorted(missing))}", flush=True)
+            if not startup_reported and permission[0] and all(
+                    state.get(label) == "loaded" for label in expected):
+                # Report immediately on readiness; there is no fixed observation window.
+                print("[Nav3] 启动完成：必要节点已加载且定位许可有效", flush=True)
+                startup_reported = True
     except KeyboardInterrupt:
         pass
     finally:

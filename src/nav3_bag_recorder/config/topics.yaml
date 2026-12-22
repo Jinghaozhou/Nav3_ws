@@ -9,15 +9,25 @@ groups:
     - /fast_lio/gravity
     - /fast_lio/local_map
     - /fast_lio/local_map_global
+    - /fast_lio/collision_map
+    - /fast_lio/collision_obstacles
+    - /fast_lio/ground_filter_status
+    - /fast_lio/collision_window_status
     - /fast_lio/health
     - /fast_lio/window_status
   navigation:
+    - /localization/current_region
+    - /localization/region_transition
+    - /localization/region_marker
+    - /localization/region_recovery
     - /localization/status
     - /localization/navigation_allowed
+    - /localization/map_path
     - /pct/global_path
     - /nav3/managed_path
     - /nav3/navigation_endpoints
     - /nav3/navigation_state
+    - /nav3/task_heartbeat
     - /nav3/navigate_to_pose/_action/feedback
     - /nav3/navigate_to_pose/_action/status
     - /scan_planner/status
@@ -28,6 +38,20 @@ groups:
     - /go2_cmd_vel_bridge/commanded_velocity
   diagnostic:
     - /fast_lio/local_cloud
+    - /fast_lio/ground_boundary_recovered
+    - /scan_planner/debug/input_cloud
+    - /scan_planner/debug/collision_map
+    - /scan_planner/debug/worker_collision_map
+    - /scan_planner/debug/collision_blocks
+    - /scan_planner/debug/worker_collision_blocks
+    - /scan_planner/debug/robot_envelope
+    - /scan_planner/debug/initial_path
+    - /scan_planner/debug/optimized_path
+    - /scan_planner/debug/initial_spline
+    - /scan_planner/debug/optimized_spline
+    - /scan_planner/debug/collisions
+    - /scan_planner/debug/map_bounds
+    - /scan_planner/debug/status
     - /localization/selected_cloud
     - /localization/input_snapshot
     - /localization/keyframe_candidates

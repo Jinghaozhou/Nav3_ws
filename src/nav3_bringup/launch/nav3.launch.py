@@ -40,9 +40,11 @@ class _BringupConsoleFilter(logging.Filter):
     def filter(self, record):
         name = record.name
         if name.endswith(("-stdout", "-stderr")):
+            if any(level in record.getMessage() for level in ("[ERROR]", "[FATAL]")):
+                return not self.stopping
             return name.startswith((
                 "navigation_localizer-", "bbs_retriever-",
-                "bringup_status.py-",
+                "bringup_status.py-", "region_tracker-",
             ))
         return record.levelno >= logging.ERROR and not self.stopping
 
@@ -82,9 +84,17 @@ def _launch(context):
     if mode not in ("auto", "true", "false"):
         raise RuntimeError("region_multistart_enabled 只能是 auto、true 或 false")
     localization_share = Path(get_package_share_directory("kiss_matcher_localization"))
-    sensor_tools = (Path(get_package_prefix("nav3_bringup")).parent
-                    / "modules/Nav3_Sensor_ws/tools/mid360_lidar")
-    if seed_setting == "auto":
+    workspace_root = Path(os.environ.get(
+        "NAV3_WORKSPACE_ROOT", Path(get_package_prefix("nav3_bringup")).parent))
+    sensor_tools = workspace_root / "modules/Nav3_Sensor_ws/tools/mid360_lidar"
+    region_recovery = value("region_recovery") == "true"
+    if region_recovery and initialization_source != "bbs":
+        raise RuntimeError("自动区域恢复目前只支持整机BBS入口")
+    recovery_output = Path(value("region_recovery_output")).expanduser().resolve()
+    if region_recovery:recovery_output.mkdir(parents=True,exist_ok=False)
+    if seed_setting == "auto" and initialization_source == "bbs":
+        seed_file = sensor_tools / "config/region_initialization_all_spaces.yaml"
+    elif seed_setting == "auto":
         if region in ("space_10", "10") and initialization_source == "bbs":
             seed_file = sensor_tools / "config/region_initialization_bbs_space_10.yaml"
         elif region in ("space_2", "2"):
@@ -107,6 +117,11 @@ def _launch(context):
                                           str(item.get("region_id")))
                                  for item in regions if isinstance(item, dict)):
             raise RuntimeError(f"区域 {region!r} 与候选文件 {seed_file} 不匹配")
+        if region_recovery:
+            dynamic={int(item.get("region_id",0)) for item in regions
+                     if isinstance(item,dict) and item.get("dynamic_candidates_only") is True}
+            if dynamic != set(range(1,14)):
+                raise RuntimeError("区域恢复要求13区动态候选配置，不能沿用单区入口种子文件")
         expected_hash = profile.get("map_sha256")
         if expected_hash and _digest(map_file) != expected_hash:
             raise RuntimeError(f"地图哈希与区域候选文件不匹配：{seed_file}")
@@ -128,6 +143,9 @@ def _launch(context):
     timeout = float(value("pct_startup_timeout_sec"))
     if not math.isfinite(timeout) or timeout <= 0:
         raise RuntimeError("pct_startup_timeout_sec 必须为正数")
+    pct_path_z_offset = float(value("pct_path_z_offset"))
+    if not math.isfinite(pct_path_z_offset):
+        raise RuntimeError("pct_path_z_offset must be finite")
     if value("driver") == "true" and value("use_sim_time") == "true":
         raise RuntimeError("实体 MID360 驱动不可与 use_sim_time:=true 同时启动")
     chassis_enabled = value("chassis") == "true"
@@ -149,27 +167,25 @@ def _launch(context):
     common_time = value("use_sim_time")
     timing_dir = None
     if value("timing_diagnostics") == "true":
-        root = Path(get_package_prefix("nav3_bringup")).parent
+        root = workspace_root
         timing_dir = root / "log" / "timing" / (datetime.now().strftime("%Y%m%d_%H%M%S_%f") + f"_{os.getpid()}")
         timing_dir.mkdir(parents=True, exist_ok=False)
         print(f"[Nav3] 时间诊断记录：{timing_dir}", flush=True)
     sensor = include("mid360_bringup", "mid360_mapping.launch.py", {
         "driver": value("driver"), "use_sim_time": common_time,
         "rviz": value("rviz"), "keyframe_candidates": "false",
+        "robot_model": value("robot_model"),
         "local_map_timing_csv": str(timing_dir / "local_map_publish.csv") if timing_dir else "",
     })
     if initialization_source == "bbs":
         bbs_setting = value("bbs_config")
         if bbs_setting == "auto":
-            if region in ("space_10", "10"):
-                bbs_config = sensor_tools / "config/bbs_initialization_space_10.json"
-            elif region in ("space_2", "2"):
-                bbs_config = sensor_tools / "config/bbs_initialization.json"
-            else:
-                raise RuntimeError(f"区域 {region!r} 没有默认 BBS 配置；请指定 bbs_config")
+            sys.path.insert(0,str(sensor_tools / "scripts"))
+            from bbs_database import bbs_config_for_region
+            bbs_config=bbs_config_for_region(region)
         else:
             bbs_config = Path(bbs_setting).expanduser().resolve()
-        retriever_script = sensor_tools / "scripts/bbs_retriever.py"
+        retriever_script = sensor_tools / ("scripts/regional_bbs_retriever.py" if region_recovery else "scripts/bbs_retriever.py")
         sensor_config = sensor_tools / "config/continuous_localization.yaml"
         for required in (bbs_config, retriever_script, sensor_config):
             if not required.is_file():
@@ -193,10 +209,26 @@ def _launch(context):
             }
         finally:
             database.close()
+        recovery_args=[]
+        if region_recovery:
+            import json
+            index=sensor_tools/"reference_maps/region_tracking"
+            graph_path=Path(value("region_adjacency")).expanduser().resolve()
+            graph=json.loads(graph_path.read_text())
+            meta=json.loads((index/"manifest.json").read_text())
+            if graph["map_sha256"]!=database.map_sha or meta["map_sha256"]!=database.map_sha or graph["index_sha256"]!=meta["index_sha256"]:
+                raise RuntimeError("区域索引/邻接表与当前地图不一致")
+            if {int(k) for k in graph["neighbors"]} != set(range(1,14)):
+                raise RuntimeError("区域恢复邻接表必须包含全部13区")
+            from recovery_policy import RecoveryPolicy
+            RecoveryPolicy(graph["neighbors"],float(value("region_recovery_budget_sec")),int(value("region_recovery_min_failures")))
+            recovery_args=["--output",str(recovery_output),"--adjacency",str(graph_path),
+                           "--budget",value("region_recovery_budget_sec"),"--failures",value("region_recovery_min_failures")]
         retriever = ExecuteProcess(
             cmd=["/usr/bin/python3", str(retriever_script),
                  "--config", str(bbs_config), "--map", str(map_file),
-                 "--ros-args", "-p", f"use_sim_time:={common_time}"],
+                 "--odom-body-frame", "imu_link" if value("robot_model") == "go2" else "base_link",
+                 *recovery_args,"--ros-args", "-p", f"use_sim_time:={common_time}"],
             name="bbs_retriever",
             output="screen",
             on_exit=[EmitEvent(event=Shutdown(reason="BBS 检索器退出"))],
@@ -218,6 +250,12 @@ def _launch(context):
             **bbs_parameters,
         }, yaml_launch=True)
         localization_actions = [retriever, localization]
+        if region_recovery:
+            localization_actions.append(ExecuteProcess(
+                cmd=["/usr/bin/python3",str(sensor_tools/"scripts/region_tracker.py"),"--map",str(map_file),
+                     "--index",str(index),"--output",str(recovery_output),"--pose-frame","base_link",
+                     "--ros-args","-p",f"use_sim_time:={common_time}"],name="region_tracker",output="screen",
+                on_exit=[EmitEvent(event=Shutdown(reason="区域维护节点退出"))]))
     else:
         localization = include("kiss_matcher_localization",
                                "navigation_localization.launch.yaml", {
@@ -240,21 +278,68 @@ def _launch(context):
         "map": map_file.name,
         "map_dir": str(map_file.parent),
         "use_sim_time": common_time == "true",
+        "path_z_offset": pct_path_z_offset,
     })
     pct = Node(
         package="pct_planner", executable="pct_planner_node",
         name="pct_planner", output="screen", parameters=[pct_parameters],
     )
+    collision_window = float(value("scan_collision_window_sec"))
+    if not math.isfinite(collision_window) or collision_window < 0:
+        raise RuntimeError("scan_collision_window_sec must be finite and nonnegative")
+    ground_filter = value("scan_ground_filter") == "true"
+    ground_band = float(value("scan_ground_band_m"))
+    if not math.isfinite(ground_band) or not 0 < ground_band <= .030:
+        raise RuntimeError("scan_ground_band_m must be within (0, 0.030] metres")
+    local_depression = value("scan_ground_local_depression") == "true"
+    if local_depression and (not ground_filter or value("scan_ground_boundary_refinement") != "true"):
+        raise RuntimeError("scan_ground_local_depression requires ground filtering and boundary refinement")
+    ground_fit_radius = float(value("scan_ground_fit_radius"))
+    if not math.isfinite(ground_fit_radius) or ground_fit_radius <= 0:
+        raise RuntimeError("scan_ground_fit_radius must be finite and positive")
+    if ground_filter and (collision_window <= 0 or value("scan_gravity_aligned") != "true"):
+        raise RuntimeError("scan_ground_filter requires the collision window and gravity-aligned frame")
+    if collision_window > 0:
+        localization_actions.append(Node(package="mid360_bringup", executable="local_map_window",
+            name="collision_map_window", output="screen", parameters=[{"use_sim_time": common_time == "true"}],
+            arguments=["--window-time", str(collision_window), "--tracking-window-time", str(collision_window),
+                       "--window-frames", str(max(30, math.ceil(collision_window * 15))),
+                       "--voxel", "0.1", "--rate", "5.0",
+                       "--in-topic", "/fast_lio/local_cloud", "--out-topic", "/fast_lio/collision_map",
+                       "--global-topic", "/fast_lio/collision_map_global",
+                       "--window-status-topic", "/fast_lio/collision_window_status"]))
+    if ground_filter:
+        localization_actions.append(Node(package="nav3_bringup", executable="collision_ground_filter.py",
+            parameters=[{"use_sim_time": common_time == "true",
+                         "floor_reference_frame": "imu_link" if value("robot_model") == "go2" else "base_link",
+                         "floor_fit_radius": ground_fit_radius,
+                         "ground_band_m": ground_band,
+                         "boundary_refinement_enabled": value("scan_ground_boundary_refinement") == "true",
+                         "local_depression_enabled": local_depression}],
+            output="screen"))
     scan = include("scan_planner", "scan_planner.launch.py", {
         "use_sim_time": common_time,
         "path_topic": "/nav3/managed_path",
+        "local_map_topic": "/fast_lio/collision_obstacles" if ground_filter else (
+            "/fast_lio/collision_map" if collision_window > 0 else "/fast_lio/local_map"),
+        "planning_frame": "nav_odom" if value("scan_gravity_aligned") == "true" else "odom",
         "cmd_vel_topic": "/cmd_vel",
+        "debug_visualization": value("scan_debug_visualization"),
+        "debug_publish_rate": value("scan_debug_publish_rate"),
+        "debug_max_voxels": value("scan_debug_max_voxels"),
         "unknown_space_policy": value("scan_unknown_space_policy"),
         "check_local_collision": value("scan_check_local_collision"),
         "map_timeout": value("scan_map_timeout"),
+        "local_map_reliability": "reliable",
+        "override_config": value("scan_override_config"),
+        "require_task_heartbeat": "true",
+        "path_z_offset": value("scan_path_z_offset"),
         "require_localization_permission": "true",
         "localization_permission_topic": "/localization/navigation_allowed",
     })
+    if value("scan_gravity_aligned") == "true":
+        localization_actions.append(Node(package="nav3_bringup", executable="gravity_frame.py",
+                                         parameters=[{"use_sim_time": common_time == "true"}], output="screen"))
     manager = include("nav3_navigation_manager", "navigation_manager.launch.py", {
         "use_sim_time": common_time,
         "bypass_checks": value("manager_bypass_checks"),
@@ -331,19 +416,26 @@ def _launch(context):
 def generate_launch_description():
     _configure_console()
     install_prefix = Path(get_package_prefix("nav3_bringup"))
+    workspace_root = Path(os.environ.get("NAV3_WORKSPACE_ROOT", install_prefix.parent))
     # The root build uses --merge-install; source_env.bash exports PCT_MAP_DIR.
-    fallback_map_dir = install_prefix.parent / "data/maps"
+    fallback_map_dir = workspace_root / "data/maps"
     default_map_dir = Path(os.environ.get("PCT_MAP_DIR", fallback_map_dir))
-    chassis_root = install_prefix.parent / "modules/Nav3_Chassis_ws"
+    chassis_root = workspace_root / "modules/Nav3_Chassis_ws"
     return LaunchDescription([
         RegisterEventHandler(OnShutdown(on_shutdown=_on_shutdown)),
         DeclareLaunchArgument("map_pcd", default_value=str(default_map_dir / "building_split_space.pcd")),
+        DeclareLaunchArgument("region_recovery",default_value="true",choices=["true","false"]),
+        DeclareLaunchArgument("region_recovery_output",default_value=str(workspace_root/"log/region_sessions"/datetime.now().strftime("%Y%m%d_%H%M%S_%f"))),
+        DeclareLaunchArgument("region_adjacency",default_value=str(workspace_root/"modules/Nav3_Sensor_ws/tools/mid360_lidar/config/region_adjacency.json")),
+        DeclareLaunchArgument("region_recovery_budget_sec",default_value="45.0"),
+        DeclareLaunchArgument("region_recovery_min_failures",default_value="3"),
         DeclareLaunchArgument("initial_region", default_value="space_10"),
         DeclareLaunchArgument("initialization_source", default_value="bbs", choices=["bbs", "seeds"]),
         DeclareLaunchArgument("bbs_config", default_value="auto"),
         DeclareLaunchArgument("region_seed_file", default_value="auto"),
         DeclareLaunchArgument("region_multistart_enabled", default_value="auto"),
         DeclareLaunchArgument("driver", default_value="true", choices=["true", "false"]),
+        DeclareLaunchArgument("robot_model", default_value="go2", choices=["imu", "go2"]),
         DeclareLaunchArgument("use_sim_time", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("timing_diagnostics", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("localization_permission_after_initialization", default_value="true",
@@ -366,6 +458,19 @@ def generate_launch_description():
         DeclareLaunchArgument("scan_check_local_collision", default_value="true",
                               choices=["true", "false"]),
         DeclareLaunchArgument("scan_map_timeout", default_value="1.5"),
+        DeclareLaunchArgument("scan_override_config", default_value=""),
+        DeclareLaunchArgument("scan_collision_window_sec", default_value="0.0"),
+        DeclareLaunchArgument("scan_gravity_aligned", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("scan_path_z_offset", default_value="0.0"),
+        DeclareLaunchArgument("pct_path_z_offset", default_value="0.0"),
+        DeclareLaunchArgument("scan_ground_filter", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("scan_ground_band_m", default_value="0.030"),
+        DeclareLaunchArgument("scan_ground_boundary_refinement", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("scan_ground_local_depression", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("scan_ground_fit_radius", default_value="4.0"),
+        DeclareLaunchArgument("scan_debug_visualization", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("scan_debug_publish_rate", default_value="5.0"),
+        DeclareLaunchArgument("scan_debug_max_voxels", default_value="200000"),
         DeclareLaunchArgument("chassis_sdk_root", default_value=str(chassis_root)),
         DeclareLaunchArgument("chassis_config", default_value=str(
             chassis_root / "src/go2control/config/go2control.yaml")),
