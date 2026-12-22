@@ -26,6 +26,8 @@ def generate_launch_description():
              parameters=[{"map_frame": "map", "tracked_frame": "base_link",
                           "sample_hz": 5.0, "min_distance_m": 0.05,
                           "max_tf_age_sec": 0.5, "max_poses": 10000}]),
+        Node(package="nav3_visualization", executable="endpoint_markers.py",
+             name="nav3_endpoint_markers", output="screen"),
         Node(package="rviz2", executable="rviz2", name="nav3_navigation_rviz",
              arguments=["-d", str(rviz_file)], output="screen",
              condition=IfCondition(LaunchConfiguration("rviz"))),

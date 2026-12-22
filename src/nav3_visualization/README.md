@@ -8,6 +8,8 @@
 
 导航 RViz 的 `Route Goals (全局目标点)` 默认开启，订阅 `/nav3/viz/route_goals`。黄色球体依次标出 R11、R12、R6、R7、R8，红色球体标出终点 R10。文字为区域编号。固定标记来自 `nav3_navigation_manager/config/entry_route.yaml` 的 `target`，在可视化节点启动时读取，未执行任务时也显示。白环跟随 `/nav3/managed_path` 的末端，路径清空时消失。可在 Displays 中单独关闭目标点图层。
 
+另显示管理器实际提交的导航起点与目标，保留主线端点标记能力。
+
 ## 准备可视化地图
 
 从主工作空间执行一次离线采样：
@@ -41,6 +43,7 @@ ros2 launch nav3_bringup nav3.launch.py visualization:=true
 | --- | --- | --- | --- |
 | 降采样全局地图 | `/nav3/viz/global_map` | `map` | 本包读取小 PCD 后发布一次，Reliable + Transient Local。 |
 | 局部地图窗口 | `/fast_lio/local_map` | `odom` | 直接订阅传感器模块发布的完整窗口快照。 |
+| 导航起点与目标 | `/nav3/viz/navigation_endpoints` | `map` | 绿色球和“起点”文字表示管理器实际提交给 PCT 的起点；红色球和“目标”文字表示导航目标。PCT 失败后仍保留最近一次标记。 |
 | 执行中的全局路径 | `/nav3/managed_path` | `map` | 管理器取消或结束任务时清空。 |
 | SCAN 局部轨迹 | `/scan_planner/local_path` | `odom` | 局部轨迹失效时清空。 |
 | 实际行走轨迹（绿色） | `/localization/map_path` | `map` | 由 `localization_path_recorder` 累计 `map → base_link` TF中的历史位置，不来自规划路径或速度指令。 |
